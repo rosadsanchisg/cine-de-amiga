@@ -108,6 +108,7 @@ export default function App() {
   const [user, setUser] = useState(null);
   const [amigaActual, setAmigaActual] = useState(null);
   const [perfilConfirmado, setPerfilConfirmado] = useState(false);
+  const [cargandoPerfiles, setCargandoPerfiles] = useState(true);
 
   // Estados Base de Datos (Sincronizados)
   const [amigas, setAmigas] = useState([]);
@@ -214,45 +215,20 @@ export default function App() {
           });
 
           setAmigas(listaUnica);
+          setCargandoPerfiles(false);
 
           setAmigaActual((prev) => {
             if (prev) {
               const actualizada = listaUnica.find(a => a.id === prev.id || a.nombre === prev.nombre);
-              return actualizada || (listaUnica.length > 0 ? listaUnica[0] : null);
+              return actualizada || null;
             }
-            const savedAmigaId = localStorage.getItem('cine_amiga_perfil_id');
-            const existeGuardada = listaUnica.find(a => a.id === savedAmigaId);
-            if (existeGuardada) return existeGuardada;
-            return listaUnica.length > 0 ? listaUnica[0] : null;
+            return null;
           });
         }
       },
-      (error) => console.error("Error escuchando amigas:", error)
-    );
-
-    return () => unsubscribe();
-  }, [user]);
-
-  // 3. SINCRONIZACIÓN DEL CATÁLOGO (FIRESTORE)
-  useEffect(() => {
-    if (!user) return;
-
-    const itemsRef = collection(db, 'artifacts', appId, 'public', 'data', 'peliculas');
-
-    const unsubscribe = onSnapshot(
-      itemsRef,
-      (snapshot) => {
-        const docsData = [];
-        snapshot.forEach((docSnap) => {
-          docsData.push({ id: docSnap.id, ...docSnap.data() });
-        });
-
-        setCatalogo(docsData);
-        setLoading(false);
-      },
       (error) => {
-        console.error("Error leyendo Firestore:", error);
-        setLoading(false);
+        console.error("Error escuchando amigas:", error);
+        setCargandoPerfiles(false);
       }
     );
 
@@ -307,28 +283,20 @@ export default function App() {
     }
   };
 
-  const prepararEdicionAmiga = (amiga) => {
-    setEditandoAmigaId(amiga.id);
-    setFormAmiga({
-      id: amiga.id,
-      nombre: amiga.nombre,
-      avatar: amiga.avatar || '🌸',
-      color: amiga.color || 'bg-pink-500'
-    });
-  };
-
-  const eliminarAmiga = async (amigaId) => {
-    if (!user) return;
+  // TRADUCTOR AUTOMÁTICO DE SINOPSIS Y GÉNERO A ESPAÑOL
+  const traducirAEspanol = async (texto) => {
+    if (!texto || texto === "N/A" || texto === "Sin descripción disponible.") return texto;
     try {
-      const docRef = doc(db, 'artifacts', appId, 'public', 'data', 'amigas', amigaId);
-      await deleteDoc(docRef);
-      
-      if (editandoAmigaId === amigaId) {
-        setEditandoAmigaId(null);
-        setFormAmiga({ id: '', nombre: '', avatar: '🌸', color: 'bg-pink-500' });
+      const res = await fetch(
+        `https://translate.googleapis.com/translate_a/single?client=gtx&sl=en&tl=es&dt=t&q=${encodeURIComponent(texto)}`
+      );
+      const data = await res.json();
+      if (data && data[0]) {
+        return data[0].map((fragmento) => fragmento[0]).join('');
       }
-    } catch (error) {
-      console.error("Error eliminando amiga:", error);
+      return texto;
+    } catch (e) {
+      return texto;
     }
   };
 
@@ -344,22 +312,30 @@ export default function App() {
 
       if (data.Response === "True") {
         const formateados = await Promise.all(
-          data.Search.slice(0, 8).map(async (item) => {
+          data.Search.slice(0, 6).map(async (item) => {
             try {
-              const resDetalle = await fetch(`https://www.omdbapi.com/?apikey=trilogy&i=${item.imdbID}`);
+              const resDetalle = await fetch(`https://www.omdbapi.com/?apikey=trilogy&i=${item.imdbID}&plot=full`);
               const detalle = await resDetalle.json();
               const esSerie = detalle.Type === 'series';
+
+              const sinopsisOriginal = detalle.Plot && detalle.Plot !== "N/A" ? detalle.Plot : "Sin descripción disponible.";
+              const generoOriginal = detalle.Genre && detalle.Genre !== "N/A" ? detalle.Genre : "Drama / Comedia";
+
+              const [sinopsisEs, generoEs] = await Promise.all([
+                traducirAEspanol(sinopsisOriginal),
+                traducirAEspanol(generoOriginal)
+              ]);
 
               return {
                 titulo: detalle.Title || item.Title,
                 tipo: esSerie ? 'serie' : 'pelicula',
                 year: detalle.Year || item.Year,
-                genero: detalle.Genre !== "N/A" ? detalle.Genre : "Drama / Comedia",
+                genero: generoEs,
                 director: detalle.Director !== "N/A" ? detalle.Director : "Desconocido",
                 temporadas: esSerie ? (parseInt(detalle.totalSeasons) || 1) : 0,
                 capitulosTotales: esSerie ? ((parseInt(detalle.totalSeasons) || 1) * 10) : 0,
                 plataforma: 'netflix',
-                sinopsis: detalle.Plot !== "N/A" ? detalle.Plot : "Sin descripción disponible.",
+                sinopsis: sinopsisEs,
                 poster: detalle.Poster !== "N/A" && detalle.Poster.startsWith('http') 
                   ? detalle.Poster 
                   : "https://images.unsplash.com/photo-1489599849927-2ee91cede3ba?w=500&q=80"
@@ -645,25 +621,25 @@ export default function App() {
     <div className="min-h-screen bg-slate-950 text-slate-100 font-sans selection:bg-rose-500 selection:text-white pb-16">
       
       {/* PANTALLA INICIAL DE SELECCIÓN DE PERFIL ("¿QUIÉN ERES HOY?") */}
-      {!perfilConfirmado && (
-        <div className="fixed inset-0 z-50 bg-slate-950 flex flex-col items-center justify-center p-6 overflow-y-auto">
+      {!perfilConfirmado ? (
+        <div className="min-h-screen bg-slate-950 flex flex-col items-center justify-center p-6">
           <div className="max-w-3xl w-full text-center space-y-8 my-auto">
             <div className="space-y-3">
-              <div className="inline-flex p-3.5 bg-gradient-to-tr from-rose-500 to-purple-600 rounded-3xl shadow-xl shadow-rose-500/20 text-white mb-2">
-                <Film className="w-9 h-9" />
+              <div className="inline-flex p-4 bg-gradient-to-tr from-rose-500 to-purple-600 rounded-3xl shadow-xl shadow-rose-500/25 text-white mb-2">
+                <Film className="w-10 h-10" />
               </div>
-              <h1 className="text-3xl sm:text-4xl font-black bg-gradient-to-r from-rose-300 via-pink-200 to-purple-300 bg-clip-text text-transparent">
+              <h1 className="text-3xl sm:text-5xl font-black bg-gradient-to-r from-rose-300 via-pink-200 to-purple-300 bg-clip-text text-transparent">
                 Cine de Amigas 🎬🍿
               </h1>
-              <p className="text-slate-300 text-base sm:text-lg font-medium">
-                ¿Quién está viendo hoy? Elige tu perfil para entrar
+              <p className="text-slate-200 text-lg sm:text-xl font-semibold">
+                ¿Quién está viendo hoy? Toca tu nombre para entrar
               </p>
             </div>
 
-            {amigas.length === 0 ? (
-              <div className="flex flex-col items-center justify-center py-8 space-y-3">
-                <div className="w-8 h-8 border-4 border-rose-500/30 border-t-rose-500 rounded-full animate-spin"></div>
-                <p className="text-slate-400 text-xs">Cargando perfiles del grupo...</p>
+            {cargandoPerfiles || amigas.length === 0 ? (
+              <div className="flex flex-col items-center justify-center py-10 space-y-3">
+                <div className="w-9 h-9 border-4 border-rose-500/30 border-t-rose-500 rounded-full animate-spin"></div>
+                <p className="text-slate-400 text-sm">Preparando perfiles del grupo...</p>
               </div>
             ) : (
               <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-4 sm:gap-5">
@@ -695,8 +671,8 @@ export default function App() {
             </div>
           </div>
         </div>
-      )}
-
+      ) : (
+      <>
       {/* HEADER */}
       <header className="relative bg-gradient-to-r from-rose-950 via-purple-950 to-slate-900 border-b border-rose-900/30 sticky top-0 z-30 backdrop-blur-md bg-opacity-95 shadow-xl">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-3.5">
@@ -1478,22 +1454,37 @@ export default function App() {
 
       {/* MODAL FICHA COMPLETA */}
       {modalDetalle && (
-        <div className="fixed inset-0 z-50 bg-slate-950/85 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto">
-          <div className="bg-slate-900 border border-slate-800 rounded-3xl w-full max-w-2xl overflow-hidden shadow-2xl relative my-8">
-            
-            <button 
-              onClick={() => setModalDetalle(null)}
-              className="absolute top-4 right-4 z-10 bg-slate-950/60 text-slate-300 hover:text-white p-2 rounded-full backdrop-blur-md"
-            >
-              <X className="w-5 h-5" />
-            </button>
+        <div 
+          onClick={() => setModalDetalle(null)}
+          className="fixed inset-0 z-50 bg-slate-950/90 backdrop-blur-sm flex items-start sm:items-center justify-center p-3 sm:p-4 overflow-y-auto"
+        >
+          <div 
+            onClick={(e) => e.stopPropagation()}
+            className="bg-slate-900 border border-slate-800 rounded-3xl w-full max-w-2xl overflow-hidden shadow-2xl relative my-2 sm:my-8"
+          >
+            {/* BARRA SUPERIOR FIJA PARA VOLVER AL MENÚ/CATÁLOGO */}
+            <div className="sticky top-0 z-20 bg-slate-900/95 backdrop-blur-md border-b border-slate-800 px-4 py-3 flex items-center justify-between">
+              <button
+                onClick={() => setModalDetalle(null)}
+                className="inline-flex items-center space-x-1.5 px-3 py-1.5 bg-slate-800 hover:bg-rose-600 text-white text-xs font-bold rounded-xl transition"
+              >
+                <span>← Volver al catálogo</span>
+              </button>
+              <button 
+                onClick={() => setModalDetalle(null)}
+                title="Cerrar ficha"
+                className="bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white p-1.5 rounded-full transition"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
 
             <div className="flex flex-col sm:flex-row">
               <div className="sm:w-2/5 relative bg-slate-800 shrink-0">
                 <img 
                   src={modalDetalle.poster} 
                   alt={modalDetalle.titulo}
-                  className="w-full h-full object-cover min-h-[260px]"
+                  className="w-full h-56 sm:h-full object-cover sm:min-h-[260px]"
                   onError={(e) => { e.target.src = 'https://images.unsplash.com/photo-1489599849927-2ee91cede3ba?w=500&q=80'; }}
                 />
               </div>
@@ -1857,6 +1848,8 @@ export default function App() {
       <footer className="max-w-7xl mx-auto px-4 text-center py-8 text-slate-600 text-xs border-t border-slate-900 mt-12">
         <p>Cine de Amigas • Plataforma totalmente personalizable y sincronizada en tiempo real ✨🎬🍿</p>
       </footer>
+      </>
+      )}
 
     </div>
   );
