@@ -22,7 +22,8 @@ import {
   UserPlus,
   ArrowLeft,
   Send,
-  Sparkles
+  Sparkles,
+  Mic
 } from 'lucide-react';
 
 // ==========================================
@@ -166,6 +167,76 @@ const traducirAlEspanol = async (texto) => {
   }
 };
 
+// DETECTAR AUTOMÁTICAMENTE LA PLATAFORMA EN ESPAÑA (JUSTWATCH / STREAMING)
+const detectarPlataformaEspana = async (titulo, year = '', tipo = 'pelicula') => {
+  try {
+    const queryGraph = {
+      query: `query GetSuggestedTitles($country: Country!, $language: Language!, $first: Int!, $filter: TitleFilter) {
+        popularTitles(country: $country, first: $first, filter: $filter) {
+          edges {
+            node {
+              content(country: $country, language: $language) {
+                title
+                originalReleaseYear
+              }
+              offers(country: $country, platform: WEB, filter: { monetizationTypes: [FLATRATE, FREE, ADS] }) {
+                package {
+                  clearName
+                  shortName
+                }
+              }
+            }
+          }
+        }
+      }`,
+      variables: {
+        country: 'ES',
+        language: 'es',
+        first: 3,
+        filter: {
+          searchQuery: titulo,
+          objectTypes: tipo === 'serie' ? ['SHOW'] : ['MOVIE']
+        }
+      }
+    };
+
+    const res = await fetch('https://apis.justwatch.com/graphql', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(queryGraph)
+    });
+
+    if (!res.ok) return null;
+    const json = await res.json();
+    const edges = json?.data?.popularTitles?.edges || [];
+    if (edges.length === 0) return null;
+
+    const yearNum = parseInt(String(year).slice(0, 4), 10);
+    const mejorCoincidencia =
+      edges.find((e) => yearNum && e.node?.content?.originalReleaseYear === yearNum) || edges[0];
+
+    const ofertas = mejorCoincidencia?.node?.offers || [];
+    if (ofertas.length === 0) return 'cine';
+
+    const nombresOfertas = ofertas.map((o) =>
+      `${o.package?.clearName || ''} ${o.package?.shortName || ''}`.toLowerCase()
+    );
+
+    if (nombresOfertas.some((n) => n.includes('netflix'))) return 'netflix';
+    if (nombresOfertas.some((n) => n.includes('amazon') || n.includes('prime'))) return 'prime';
+    if (nombresOfertas.some((n) => n.includes('disney'))) return 'disney';
+    if (nombresOfertas.some((n) => n.includes('max') || n.includes('hbo'))) return 'hbomax';
+    if (nombresOfertas.some((n) => n.includes('movistar'))) return 'movistar';
+    if (nombresOfertas.some((n) => n.includes('apple'))) return 'appletv';
+    if (nombresOfertas.some((n) => n.includes('filmin'))) return 'filmin';
+    if (nombresOfertas.some((n) => n.includes('skyshowtime'))) return 'skyshowtime';
+
+    return 'cine';
+  } catch (e) {
+    return null;
+  }
+};
+
 export default function App() {
   // Referencia dinámica a Firebase SDK (para que funcione tanto aquí en vista previa como en Vercel)
   const fbRef = useRef(null);
@@ -236,7 +307,111 @@ export default function App() {
   const [mensajeChat, setMensajeChat] = useState('');
   const [chatExpandido, setChatExpandido] = useState(false);
 
+  // Reconocimiento de voz (Dictado)
+  const [escuchandoVoz, setEscuchandoVoz] = useState(null); // 'busqueda' | 'chat' | null
+  const reconocimientoVozRef = useRef(null);
+
   const esRosa = amigaActual?.nombre?.trim().toLowerCase() === 'rosa';
+
+  // DICTADO POR VOZ EN ESPAÑOL (WEB SPEECH API)
+  const iniciarDictadoVoz = (destino) => {
+    const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!SpeechRecognition) {
+      return;
+    }
+
+    if (escuchandoVoz === destino && reconocimientoVozRef.current) {
+      reconocimientoVozRef.current.stop();
+      setEscuchandoVoz(null);
+      return;
+    }
+
+    try {
+      const recognition = new SpeechRecognition();
+      recognition.lang = 'es-ES';
+      recognition.interimResults = false;
+      recognition.maxAlternatives = 1;
+
+      recognition.onstart = () => {
+        setEscuchandoVoz(destino);
+      };
+
+      recognition.onresult = (event) => {
+        const textoDictado = event.results?.[0]?.[0]?.transcript || '';
+        const limpio = textoDictado.replace(/\.$/, '').trim();
+        if (!limpio) return;
+
+        if (destino === 'busqueda') {
+          setQueryAPI(limpio);
+          ejecutarBusquedaTexto(limpio);
+        } else if (destino === 'chat') {
+          setMensajeChat((prev) => (prev ? `${prev} ${limpio}` : limpio));
+        }
+      };
+
+      recognition.onerror = () => {
+        setEscuchandoVoz(null);
+      };
+
+      recognition.onend = () => {
+        setEscuchandoVoz(null);
+      };
+
+      reconocimientoVozRef.current = recognition;
+      recognition.start();
+    } catch (e) {
+      setEscuchandoVoz(null);
+    }
+  };
+
+  // INTEGRACIÓN CON EL BOTÓN / GESTO "ATRÁS" DEL MÓVIL (HISTORY API)
+  const hayVistaAbierta = Boolean(
+    amigaActual ||
+      modalDetalle ||
+      modalBusquedaOpen ||
+      modalNuevaManual ||
+      modalReview ||
+      modalGestionAmigas ||
+      modalAyuda
+  );
+
+  useEffect(() => {
+    if (!hayVistaAbierta) return;
+
+    window.history.pushState({ culturaCompartidaVista: true }, '');
+
+    const manejarRetrocesoMovil = () => {
+      if (modalDetalle) {
+        setModalDetalle(null);
+      } else if (modalReview) {
+        setModalReview(null);
+      } else if (modalNuevaManual) {
+        setModalNuevaManual(false);
+      } else if (modalBusquedaOpen) {
+        setModalBusquedaOpen(false);
+      } else if (modalGestionAmigas) {
+        setModalGestionAmigas(false);
+      } else if (modalAyuda) {
+        setModalAyuda(false);
+      } else if (amigaActual) {
+        setAmigaActual(null);
+      }
+    };
+
+    window.addEventListener('popstate', manejarRetrocesoMovil);
+    return () => {
+      window.removeEventListener('popstate', manejarRetrocesoMovil);
+    };
+  }, [
+    hayVistaAbierta,
+    amigaActual,
+    modalDetalle,
+    modalBusquedaOpen,
+    modalNuevaManual,
+    modalReview,
+    modalGestionAmigas,
+    modalAyuda
+  ]);
 
   // 1. INICIALIZACIÓN AUTH (MODO DEMO LOCAL O FIREBASE REAL)
   useEffect(() => {
@@ -476,23 +651,22 @@ export default function App() {
   };
 
   // BUSCADOR API EXTERNA (PELIS/SERIES O LIBROS EN ESPAÑOL)
-  const buscarContenidoAPI = async (e) => {
-    e.preventDefault();
-    if (!queryAPI.trim()) return;
+  const ejecutarBusquedaTexto = async (textoConsulta) => {
+    if (!textoConsulta.trim()) return;
 
     setLoadingAPI(true);
     try {
       if (tipoBusquedaAPI === 'libro') {
         let itemsGoogle = [];
         const resLibrosEs = await fetch(
-          `https://www.googleapis.com/books/v1/volumes?q=${encodeURIComponent(queryAPI)}&langRestrict=es&maxResults=8`
+          `https://www.googleapis.com/books/v1/volumes?q=${encodeURIComponent(textoConsulta)}&langRestrict=es&maxResults=8`
         );
         const dataLibrosEs = await resLibrosEs.json();
         if (dataLibrosEs.items && dataLibrosEs.items.length > 0) {
           itemsGoogle = dataLibrosEs.items;
         } else {
           const resLibrosGlobal = await fetch(
-            `https://www.googleapis.com/books/v1/volumes?q=${encodeURIComponent(queryAPI)}&maxResults=8`
+            `https://www.googleapis.com/books/v1/volumes?q=${encodeURIComponent(textoConsulta)}&maxResults=8`
           );
           const dataLibrosGlobal = await resLibrosGlobal.json();
           itemsGoogle = dataLibrosGlobal.items || [];
@@ -523,7 +697,7 @@ export default function App() {
                   : generoCrudo;
 
               return {
-                titulo: info.title || queryAPI,
+                titulo: info.title || textoConsulta,
                 tipo: 'libro',
                 year: info.publishedDate ? info.publishedDate.slice(0, 4) : '',
                 genero: generoTraducido || generoCrudo,
@@ -539,7 +713,7 @@ export default function App() {
           setResultadosAPI(librosFormateados);
         } else {
           const resOpenLib = await fetch(
-            `https://openlibrary.org/search.json?q=${encodeURIComponent(queryAPI)}&limit=6`
+            `https://openlibrary.org/search.json?q=${encodeURIComponent(textoConsulta)}&limit=6`
           );
           const dataOpenLib = await resOpenLib.json();
 
@@ -562,7 +736,7 @@ export default function App() {
                 }
 
                 return {
-                  titulo: docItem.title || queryAPI,
+                  titulo: docItem.title || textoConsulta,
                   tipo: 'libro',
                   year: docItem.first_publish_year ? docItem.first_publish_year.toString() : '',
                   genero: 'Lectura',
@@ -581,7 +755,7 @@ export default function App() {
           } else {
             setResultadosAPI([
               {
-                titulo: queryAPI,
+                titulo: textoConsulta,
                 tipo: 'libro',
                 year: new Date().getFullYear().toString(),
                 genero: 'Lectura',
@@ -589,14 +763,14 @@ export default function App() {
                 temporadas: 0,
                 capitulosTotales: 0,
                 plataforma: 'lo_tengo',
-                sinopsis: `Añadir el libro "${queryAPI}" a la biblioteca del grupo.`,
+                sinopsis: `Añadir el libro "${textoConsulta}" a la biblioteca del grupo.`,
                 poster: 'https://images.unsplash.com/photo-1544947950-fa07a98d237f?w=500&q=80'
               }
             ]);
           }
         }
       } else {
-        const response = await fetch(`https://www.omdbapi.com/?apikey=trilogy&s=${encodeURIComponent(queryAPI)}`);
+        const response = await fetch(`https://www.omdbapi.com/?apikey=trilogy&s=${encodeURIComponent(textoConsulta)}`);
         const data = await response.json();
 
         if (data.Response === 'True') {
@@ -606,24 +780,27 @@ export default function App() {
                 const resDetalle = await fetch(`https://www.omdbapi.com/?apikey=trilogy&i=${item.imdbID}`);
                 const detalle = await resDetalle.json();
                 const esSerie = detalle.Type === 'series';
+                const tipoDetectado = esSerie ? 'serie' : 'pelicula';
 
                 const sinopsisOriginal = detalle.Plot !== 'N/A' ? detalle.Plot : 'Sin descripción disponible.';
                 const generoOriginal = detalle.Genre !== 'N/A' ? detalle.Genre : 'Drama / Comedia';
 
-                const [sinopsisEs, generoEs] = await Promise.all([
+                const [sinopsisEs, generoEs, platDetectada] = await Promise.all([
                   traducirAlEspanol(sinopsisOriginal),
-                  traducirAlEspanol(generoOriginal)
+                  traducirAlEspanol(generoOriginal),
+                  detectarPlataformaEspana(detalle.Title || item.Title, detalle.Year || item.Year, tipoDetectado)
                 ]);
 
                 return {
                   titulo: detalle.Title || item.Title,
-                  tipo: esSerie ? 'serie' : 'pelicula',
+                  tipo: tipoDetectado,
                   year: detalle.Year || item.Year,
                   genero: generoEs || generoOriginal,
                   director: detalle.Director !== 'N/A' ? detalle.Director : 'Desconocido',
                   temporadas: esSerie ? parseInt(detalle.totalSeasons) || 1 : 0,
                   capitulosTotales: esSerie ? (parseInt(detalle.totalSeasons) || 1) * 10 : 0,
-                  plataforma: 'netflix',
+                  plataforma: platDetectada || 'netflix',
+                  plataformaDetectadaAuto: Boolean(platDetectada),
                   sinopsis: sinopsisEs || sinopsisOriginal,
                   poster:
                     detalle.Poster !== 'N/A' && detalle.Poster.startsWith('http')
@@ -640,6 +817,7 @@ export default function App() {
                   temporadas: item.Type === 'series' ? 1 : 0,
                   capitulosTotales: item.Type === 'series' ? 10 : 0,
                   plataforma: 'netflix',
+                  plataformaDetectadaAuto: false,
                   sinopsis: 'Añadido desde la búsqueda.',
                   poster:
                     item.Poster !== 'N/A' && item.Poster.startsWith('http')
@@ -653,7 +831,7 @@ export default function App() {
         } else {
           setResultadosAPI([
             {
-              titulo: queryAPI,
+              titulo: textoConsulta,
               tipo: 'pelicula',
               year: new Date().getFullYear().toString(),
               genero: 'Cine / Serie',
@@ -661,7 +839,7 @@ export default function App() {
               temporadas: 0,
               capitulosTotales: 0,
               plataforma: 'netflix',
-              sinopsis: `Añadir "${queryAPI}" a la lista compartida.`,
+              sinopsis: `Añadir "${textoConsulta}" a la lista compartida.`,
               poster: 'https://images.unsplash.com/photo-1517604931442-7e0c8ed2963c?w=500&q=80'
             }
           ]);
@@ -672,6 +850,11 @@ export default function App() {
     } finally {
       setLoadingAPI(false);
     }
+  };
+
+  const buscarContenidoAPI = async (e) => {
+    e.preventDefault();
+    await ejecutarBusquedaTexto(queryAPI);
   };
 
   // GUARDAR EN FIRESTORE O DEMO LOCAL
@@ -1779,14 +1962,32 @@ export default function App() {
                 <input
                   type="text"
                   placeholder={
-                    tipoBusquedaAPI === 'libro'
-                      ? 'Escribe el título o autor del libro...'
-                      : 'Escribe el nombre de la peli o serie...'
+                    escuchandoVoz === 'busqueda'
+                      ? '🎙️ Escuchando... di el título en voz alta'
+                      : tipoBusquedaAPI === 'libro'
+                      ? 'Escribe o dicta el libro...'
+                      : 'Escribe o dicta la peli o serie...'
                   }
                   value={queryAPI}
                   onChange={(e) => setQueryAPI(e.target.value)}
-                  className="flex-1 bg-slate-800 border border-slate-700 text-white rounded-xl px-4 py-2.5 text-sm focus:outline-none focus:border-rose-500"
+                  className={`flex-1 bg-slate-800 border text-white rounded-xl px-4 py-2.5 text-sm focus:outline-none ${
+                    escuchandoVoz === 'busqueda'
+                      ? 'border-rose-500 ring-2 ring-rose-500/40'
+                      : 'border-slate-700 focus:border-rose-500'
+                  }`}
                 />
+                <button
+                  type="button"
+                  onClick={() => iniciarDictadoVoz('busqueda')}
+                  title="Dictar título por voz"
+                  className={`px-3.5 py-2.5 rounded-xl font-bold text-sm flex items-center justify-center border transition shrink-0 ${
+                    escuchandoVoz === 'busqueda'
+                      ? 'bg-red-600 border-red-400 text-white animate-pulse shadow-lg shadow-red-500/40'
+                      : 'bg-slate-800 hover:bg-slate-700 border-slate-700 text-rose-300'
+                  }`}
+                >
+                  <Mic className="w-4 h-4" />
+                </button>
                 <button
                   type="submit"
                   disabled={loadingAPI}
@@ -1859,22 +2060,31 @@ export default function App() {
                     </div>
 
                     <div className="flex items-center space-x-2 w-full sm:w-auto justify-end">
-                      <select
-                        value={item.plataforma}
-                        onChange={(e) => {
-                          const nuevaPlat = e.target.value;
-                          setResultadosAPI((prev) =>
-                            prev.map((it, i) => (i === idx ? { ...it, plataforma: nuevaPlat } : it))
-                          );
-                        }}
-                        className="bg-slate-900 text-slate-200 text-xs rounded-xl px-2.5 py-1.5 border border-slate-700"
-                      >
-                        {(item.tipo === 'libro' ? PLATAFORMAS_LIBROS : PLATAFORMAS).map((p) => (
-                          <option key={p.id} value={p.id}>
-                            {p.nombre}
-                          </option>
-                        ))}
-                      </select>
+                      <div className="flex flex-col items-end">
+                        {item.plataformaDetectadaAuto && item.tipo !== 'libro' && (
+                          <span className="text-[9px] text-emerald-400 font-semibold mb-0.5">
+                            ✨ Detectada en España
+                          </span>
+                        )}
+                        <select
+                          value={item.plataforma}
+                          onChange={(e) => {
+                            const nuevaPlat = e.target.value;
+                            setResultadosAPI((prev) =>
+                              prev.map((it, i) =>
+                                i === idx ? { ...it, plataforma: nuevaPlat, plataformaDetectadaAuto: false } : it
+                              )
+                            );
+                          }}
+                          className="bg-slate-900 text-slate-200 text-xs rounded-xl px-2.5 py-1.5 border border-slate-700"
+                        >
+                          {(item.tipo === 'libro' ? PLATAFORMAS_LIBROS : PLATAFORMAS).map((p) => (
+                            <option key={p.id} value={p.id}>
+                              {p.nombre}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
 
                       <button
                         onClick={() => agregarItemDB(item)}
@@ -2342,36 +2552,37 @@ export default function App() {
                               <span className="text-[10px] font-bold opacity-90">
                                 {msg.avatar || '🌸'} {msg.usuario}
                               </span>
-                              <div className="flex items-center gap-1.5">
-                                <span className="text-[9px] opacity-60">{msg.hora}</span>
-                                {esRosa && (
-                                  <button
-                                    type="button"
-                                    onClick={() => eliminarMensajeChat(msg.id, false)}
-                                    title="Borrar mensaje (Solo Rosa)"
-                                    className="opacity-70 hover:opacity-100 hover:text-red-300 transition"
-                                  >
-                                    <Trash2 className="w-3 h-3" />
-                                  </button>
-                                )}
-                              </div>
-                            </div>
-                            <p className="leading-snug break-words whitespace-pre-line">{msg.comentario}</p>
-                          </div>
-                        );
-                      })}
-                    </div>
-
-                    {/* CAJA DE TEXTO AMPLIA PARA ESCRIBIR COMENTARIOS */}
+                    {/* CAJA DE TEXTO AMPLIA PARA ESCRIBIR O DICTAR COMENTARIOS */}
                     <form onSubmit={enviarMensajeChat} className="space-y-2 pt-1">
                       <textarea
                         rows="4"
-                        placeholder={`Escribe aquí tu comentario como ${amigaActual?.nombre}...`}
+                        placeholder={
+                          escuchandoVoz === 'chat'
+                            ? '🎙️ Escuchando tu comentario... habla ahora'
+                            : `Escribe o dicta aquí tu comentario como ${amigaActual?.nombre}...`
+                        }
                         value={mensajeChat}
                         onChange={(e) => setMensajeChat(e.target.value)}
-                        className="w-full bg-slate-900 border border-slate-700 text-white text-sm rounded-2xl p-3.5 focus:outline-none focus:border-rose-500 resize-y leading-relaxed"
+                        className={`w-full bg-slate-900 border text-white text-sm rounded-2xl p-3.5 focus:outline-none resize-y leading-relaxed ${
+                          escuchandoVoz === 'chat'
+                            ? 'border-rose-500 ring-2 ring-rose-500/40'
+                            : 'border-slate-700 focus:border-rose-500'
+                        }`}
                       />
-                      <div className="flex justify-end">
+                      <div className="flex items-center justify-between gap-2">
+                        <button
+                          type="button"
+                          onClick={() => iniciarDictadoVoz('chat')}
+                          className={`px-3.5 py-2 rounded-xl text-xs font-bold flex items-center space-x-1.5 border transition ${
+                            escuchandoVoz === 'chat'
+                              ? 'bg-red-600 border-red-400 text-white animate-pulse shadow-md'
+                              : 'bg-slate-800 hover:bg-slate-700 border-slate-700 text-rose-300'
+                          }`}
+                        >
+                          <Mic className="w-3.5 h-3.5" />
+                          <span>{escuchandoVoz === 'chat' ? 'Escuchando...' : 'Dictar por voz'}</span>
+                        </button>
+
                         <button
                           type="submit"
                           disabled={!mensajeChat.trim()}
