@@ -109,9 +109,9 @@ const PLATAFORMAS = [
   { id: 'disney', nombre: 'Disney+', color: 'bg-blue-700 text-white border-blue-400' },
   { id: 'hbomax', nombre: 'Max (HBO)', color: 'bg-purple-700 text-white border-purple-400' },
   { id: 'movistar', nombre: 'Movistar+', color: 'bg-cyan-600 text-white border-cyan-400' },
+  { id: 'rtve', nombre: 'RTVE Play', color: 'bg-orange-600 text-white border-orange-400' },
   { id: 'appletv', nombre: 'Apple TV+', color: 'bg-slate-700 text-slate-100 border-slate-500' },
   { id: 'filmin', nombre: 'Filmin', color: 'bg-emerald-600 text-white border-emerald-400' },
-  { id: 'skyshowtime', nombre: 'SkyShowtime', color: 'bg-indigo-600 text-white border-indigo-400' },
   { id: 'cine', nombre: 'Cine / Otro', color: 'bg-amber-600 text-white border-amber-400' }
 ];
 
@@ -174,64 +174,64 @@ const detectarPlataformaEspana = async (titulo, year = '', tipo = 'pelicula') =>
       query: `query GetSuggestedTitles($country: Country!, $language: Language!, $first: Int!, $filter: TitleFilter) {
         popularTitles(country: $country, first: $first, filter: $filter) {
           edges {
-            node {
-              content(country: $country, language: $language) {
-                title
-                originalReleaseYear
-              }
-              offers(country: $country, platform: WEB, filter: { monetizationTypes: [FLATRATE, FREE, ADS] }) {
-                package {
-                  clearName
-                  shortName
-                }
-              }
-            }
-          }
-        }
-      }`,
-      variables: {
-        country: 'ES',
-        language: 'es',
-        first: 3,
-        filter: {
-          searchQuery: titulo,
-          objectTypes: tipo === 'serie' ? ['SHOW'] : ['MOVIE']
-        }
-      }
-    };
+// DETECTAR AUTOMÁTICAMENTE LA PLATAFORMA EN ESPAÑA (SIN BLOQUEO CORS EN MÓVIL)
+const detectarPlataformaEspana = async (titulo, year = '', tipo = 'pelicula') => {
+  const tituloLimpio = (titulo || '').trim();
+  if (!tituloLimpio) return null;
 
-    const res = await fetch('https://apis.justwatch.com/graphql', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(queryGraph)
-    });
+  try {
+    // 1. Consulta en Wikidata (permite CORS desde móviles y tiene distribuidora/cadena original)
+    const sparql = `
+      SELECT ?serviceLabel WHERE {
+        ?item rdfs:label ?label.
+        FILTER(LANG(?label) = "es" || LANG(?label) = "en")
+        FILTER(CONTAINS(LCASE(STR(?label)), "${tituloLimpio.toLowerCase().replace(/"/g, '')}"))
+        { ?item wdt:P31/wdt:P279* wd:Q11424. } UNION { ?item wdt:P31/wdt:P279* wd:Q5398426. }
+        { ?item wdt:P449 ?service. } UNION { ?item wdt:P750 ?service. }
+        SERVICE wikibase:label { bd:serviceParam wikibase:language "es,en". }
+      } LIMIT 12
+    `;
 
-    if (!res.ok) return null;
-    const json = await res.json();
-    const edges = json?.data?.popularTitles?.edges || [];
-    if (edges.length === 0) return null;
-
-    const yearNum = parseInt(String(year).slice(0, 4), 10);
-    const mejorCoincidencia =
-      edges.find((e) => yearNum && e.node?.content?.originalReleaseYear === yearNum) || edges[0];
-
-    const ofertas = mejorCoincidencia?.node?.offers || [];
-    if (ofertas.length === 0) return 'cine';
-
-    const nombresOfertas = ofertas.map((o) =>
-      `${o.package?.clearName || ''} ${o.package?.shortName || ''}`.toLowerCase()
+    const resWiki = await fetch(
+      `https://query.wikidata.org/sparql?format=json&query=${encodeURIComponent(sparql)}`,
+      { headers: { Accept: 'application/sparql-results+json' } }
     );
 
-    if (nombresOfertas.some((n) => n.includes('netflix'))) return 'netflix';
-    if (nombresOfertas.some((n) => n.includes('amazon') || n.includes('prime'))) return 'prime';
-    if (nombresOfertas.some((n) => n.includes('disney'))) return 'disney';
-    if (nombresOfertas.some((n) => n.includes('max') || n.includes('hbo'))) return 'hbomax';
-    if (nombresOfertas.some((n) => n.includes('movistar'))) return 'movistar';
-    if (nombresOfertas.some((n) => n.includes('apple'))) return 'appletv';
-    if (nombresOfertas.some((n) => n.includes('filmin'))) return 'filmin';
-    if (nombresOfertas.some((n) => n.includes('skyshowtime'))) return 'skyshowtime';
+    if (resWiki.ok) {
+      const dataWiki = await resWiki.json();
+      const servicios = (dataWiki?.results?.bindings || []).map((b) =>
+        (b.serviceLabel?.value || '').toLowerCase()
+      );
 
-    return 'cine';
+      if (servicios.length > 0) {
+        if (servicios.some((s) => s.includes('netflix'))) return 'netflix';
+        if (servicios.some((s) => s.includes('prime') || s.includes('amazon'))) return 'prime';
+        if (servicios.some((s) => s.includes('disney'))) return 'disney';
+        if (servicios.some((s) => s.includes('hbo') || s.includes('max'))) return 'hbomax';
+        if (servicios.some((s) => s.includes('movistar'))) return 'movistar';
+        if (servicios.some((s) => s.includes('rtve') || s.includes('televisión española') || s.includes('la 1') || s.includes('la 2'))) return 'rtve';
+        if (servicios.some((s) => s.includes('filmin'))) return 'filmin';
+        if (servicios.some((s) => s.includes('apple'))) return 'appletv';
+      }
+    }
+
+    // 2. Respaldo con iTunes Search API en España (country=es, admite CORS en navegador móvil)
+    const entity = tipo === 'serie' ? 'tvSeason' : 'movie';
+    const resItunes = await fetch(
+      `https://itunes.apple.com/search?term=${encodeURIComponent(tituloLimpio)}&country=es&entity=${entity}&limit=3`
+    );
+    if (resItunes.ok) {
+      const dataItunes = await resItunes.json();
+      if (dataItunes?.results?.length > 0) {
+        const info = JSON.stringify(dataItunes.results[0]).toLowerCase();
+        if (info.includes('rtve')) return 'rtve';
+        if (info.includes('movistar')) return 'movistar';
+        if (info.includes('filmin')) return 'filmin';
+        if (info.includes('apple tv+')) return 'appletv';
+      }
+    }
+
+    return null;
   } catch (e) {
     return null;
   }
@@ -309,14 +309,19 @@ export default function App() {
 
   // Reconocimiento de voz (Dictado)
   const [escuchandoVoz, setEscuchandoVoz] = useState(null); // 'busqueda' | 'chat' | null
+  const [avisoVoz, setAvisoVoz] = useState('');
   const reconocimientoVozRef = useRef(null);
 
   const esRosa = amigaActual?.nombre?.trim().toLowerCase() === 'rosa';
 
-  // DICTADO POR VOZ EN ESPAÑOL (WEB SPEECH API)
+  // DICTADO POR VOZ EN ESPAÑOL (WEB SPEECH API + AVISO SI ESTÁ EN NAVEGADOR RESTRINGIDO)
   const iniciarDictadoVoz = (destino) => {
+    setAvisoVoz('');
     const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
     if (!SpeechRecognition) {
+      setAvisoVoz(
+        'Este navegador (como el interno de WhatsApp) no activa el micrófono directo. Puedes usar el micrófono de tu teclado o abrir la web en Chrome / Safari.'
+      );
       return;
     }
 
@@ -349,8 +354,13 @@ export default function App() {
         }
       };
 
-      recognition.onerror = () => {
+      recognition.onerror = (err) => {
         setEscuchandoVoz(null);
+        if (err?.error === 'not-allowed') {
+          setAvisoVoz('Permiso de micrófono denegado. Actívalo en el candado de la barra de direcciones.');
+        } else {
+          setAvisoVoz('No se pudo captar la voz. Prueba de nuevo o usa el micrófono de tu teclado.');
+        }
       };
 
       recognition.onend = () => {
@@ -361,30 +371,46 @@ export default function App() {
       recognition.start();
     } catch (e) {
       setEscuchandoVoz(null);
+      setAvisoVoz('No se pudo iniciar el micrófono en este dispositivo.');
     }
   };
 
-  // INTEGRACIÓN CON EL BOTÓN / GESTO "ATRÁS" DEL MÓVIL (HISTORY API)
-  const hayVistaAbierta = Boolean(
-    amigaActual ||
-      modalDetalle ||
-      modalBusquedaOpen ||
-      modalNuevaManual ||
-      modalReview ||
-      modalGestionAmigas ||
-      modalAyuda
-  );
+  // INTEGRACIÓN NATIVA CON LA TECLA / GESTO "ATRÁS" DEL MÓVIL
+  const cerrandoPorPopStateRef = useRef(false);
+  const nivelHistorialRef = useRef(0);
+
+  const nivelVistaActual = modalReview
+    ? 3
+    : modalDetalle || modalNuevaManual || modalBusquedaOpen || modalGestionAmigas || modalAyuda
+    ? 2
+    : amigaActual
+    ? 1
+    : 0;
 
   useEffect(() => {
-    if (!hayVistaAbierta) return;
+    if (cerrandoPorPopStateRef.current) {
+      cerrandoPorPopStateRef.current = false;
+      nivelHistorialRef.current = nivelVistaActual;
+      return;
+    }
 
-    window.history.pushState({ culturaCompartidaVista: true }, '');
+    if (nivelVistaActual > nivelHistorialRef.current) {
+      const pasosASubir = nivelVistaActual - nivelHistorialRef.current;
+      for (let i = 0; i < pasosASubir; i++) {
+        window.history.pushState({ nivelCultura: nivelHistorialRef.current + i + 1 }, '');
+      }
+    }
+    nivelHistorialRef.current = nivelVistaActual;
+  }, [nivelVistaActual]);
 
-    const manejarRetrocesoMovil = () => {
-      if (modalDetalle) {
-        setModalDetalle(null);
-      } else if (modalReview) {
+  useEffect(() => {
+    const manejarBotonAtrasMovil = () => {
+      cerrandoPorPopStateRef.current = true;
+
+      if (modalReview) {
         setModalReview(null);
+      } else if (modalDetalle) {
+        setModalDetalle(null);
       } else if (modalNuevaManual) {
         setModalNuevaManual(false);
       } else if (modalBusquedaOpen) {
@@ -398,12 +424,9 @@ export default function App() {
       }
     };
 
-    window.addEventListener('popstate', manejarRetrocesoMovil);
-    return () => {
-      window.removeEventListener('popstate', manejarRetrocesoMovil);
-    };
+    window.addEventListener('popstate', manejarBotonAtrasMovil);
+    return () => window.removeEventListener('popstate', manejarBotonAtrasMovil);
   }, [
-    hayVistaAbierta,
     amigaActual,
     modalDetalle,
     modalBusquedaOpen,
@@ -1997,6 +2020,12 @@ export default function App() {
                 </button>
               </form>
 
+              {avisoVoz && (
+                <div className="bg-amber-950/70 border border-amber-500/40 text-amber-200 text-xs rounded-xl p-2.5">
+                  🎙️ {avisoVoz}
+                </div>
+              )}
+
               <div className="flex items-center justify-between text-xs text-slate-400 pt-1">
                 <span>¿Quieres proponer una exposición, concierto o plan?</span>
                 <button
@@ -2592,6 +2621,11 @@ export default function App() {
                           <span>Enviar comentario</span>
                         </button>
                       </div>
+                      {avisoVoz && (
+                        <p className="text-[11px] text-amber-300 bg-amber-950/60 border border-amber-500/30 rounded-xl px-3 py-1.5">
+                          🎙️ {avisoVoz}
+                        </p>
+                      )}
                     </form>
                   </div>
                 </div>
