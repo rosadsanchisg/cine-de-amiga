@@ -1,28 +1,10 @@
-import React, { useState, useEffect } from 'react';
-import { initializeApp } from 'firebase/app';
-import {
-  getAuth,
-  signInAnonymously,
-  signInWithCustomToken,
-  onAuthStateChanged
-} from 'firebase/auth';
-import {
-  getFirestore,
-  collection,
-  doc,
-  addDoc,
-  setDoc,
-  updateDoc,
-  deleteDoc,
-  onSnapshot
-} from 'firebase/firestore';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   Film,
   Tv,
   BookOpen,
   Star,
   Plus,
-  Search,
   CheckCircle,
   Clock,
   Trash2,
@@ -30,7 +12,6 @@ import {
   X,
   Smile,
   Layers,
-  PlayCircle,
   Bookmark,
   Tv2,
   Users,
@@ -41,14 +22,13 @@ import {
   UserPlus,
   ArrowLeft,
   Send,
-  Sparkles,
-  Calendar
+  Sparkles
 } from 'lucide-react';
 
 // ==========================================
 // CONFIGURACIÓN DE FIREBASE Y GLOBALES
 // ==========================================
-// Si subes a GitHub / Vercel, rellena aquí tus datos de Firebase si no usas variables de entorno:
+// Si subes a GitHub / Vercel, rellena aquí tus datos de Firebase:
 const MI_CONFIGURACION_FIREBASE = {
   apiKey: "AIzaSyATeOlfD-H1RD0WiOM71fFSd-S0X2XcOkc",
   authDomain: "cine-de-amigas.firebaseapp.com",
@@ -63,11 +43,8 @@ const firebaseConfig =
     ? JSON.parse(__firebase_config)
     : MI_CONFIGURACION_FIREBASE;
 
-const app = initializeApp(firebaseConfig);
-const auth = getAuth(app);
-const db = getFirestore(app);
 const appId = typeof __app_id !== 'undefined' ? __app_id : 'cine-de-amigas-app';
-const esModoDemoLocal = firebaseConfig.apiKey === 'demo-key';
+const esModoDemoLocal = !firebaseConfig?.apiKey || firebaseConfig.apiKey === 'demo-key';
 
 // DATOS DE EJEMPLO PARA VISTA PREVIA LOCAL
 const CATALOGO_DEMO_INICIAL = [
@@ -83,6 +60,7 @@ const CATALOGO_DEMO_INICIAL = [
     sinopsis: 'En 1972, un vuelo procedente de Uruguay se estrella en un glaciar en los Andes. Solo 29 de sus 45 pasajeros sobreviven al accidente y deberán recurrir a medidas extremas para mantenerse con vida.',
     poster: 'https://images.unsplash.com/photo-1519681393784-d120267933ba?w=500&q=80',
     vistasPorUsuario: { Rosa: true, Ester: true },
+    ocultoPorUsuario: {},
     reviews: [{ id: 'r1', usuario: 'Rosa', nota: 5, comentario: 'Impresionante, prepara pañuelos.' }],
     chat: [{ id: 'c1', usuario: 'Ester', avatar: '✨', comentario: '¡La vi anoche y me encantó!', hora: '21:15' }],
     creadoEn: new Date().toISOString()
@@ -99,6 +77,7 @@ const CATALOGO_DEMO_INICIAL = [
     sinopsis: 'Un amanecer de 1945, un muchacho es conducido por su padre a un misterioso lugar oculto en el corazón de la ciudad vieja: El Cementerio de los Libros Olvidados.',
     poster: 'https://images.unsplash.com/photo-1544947950-fa07a98d237f?w=500&q=80',
     vistasPorUsuario: { Ester: true },
+    ocultoPorUsuario: {},
     reviews: [{ id: 'r2', usuario: 'Ester', nota: 5, comentario: 'Lo tengo en papel por si alguna lo quiere.' }],
     chat: [],
     creadoEn: new Date().toISOString()
@@ -115,6 +94,7 @@ const CATALOGO_DEMO_INICIAL = [
     sinopsis: '¿Os apetece ir juntas este viernes por la tarde y luego tomar algo?',
     poster: 'https://images.unsplash.com/photo-1518998053901-5348d3961a04?w=500&q=80',
     vistasPorUsuario: {},
+    ocultoPorUsuario: {},
     reviews: [],
     chat: [{ id: 'c2', usuario: 'Susi', avatar: '🦋', comentario: '¡Yo me apunto seguro!', hora: '18:30' }],
     creadoEn: new Date().toISOString()
@@ -187,21 +167,23 @@ const traducirAlEspanol = async (texto) => {
 };
 
 export default function App() {
-  // Autenticación & Perfil activo (empieza en null para detenerse en la portada)
+  // Referencia dinámica a Firebase SDK (para que funcione tanto aquí en vista previa como en Vercel)
+  const fbRef = useRef(null);
+
+  // Autenticación & Perfil activo
   const [user, setUser] = useState(null);
   const [amigaActual, setAmigaActual] = useState(null);
 
-  // Estados Base de Datos (Sincronizados)
+  // Estados Base de Datos
   const [amigas, setAmigas] = useState([]);
   const [catalogo, setCatalogo] = useState([]);
   const [loading, setLoading] = useState(true);
 
   // Filtros
-  const [filtroTipo, setFiltroTipo] = useState('todos'); // todos | pelicula | serie | libro | otro
+  const [filtroTipo, setFiltroTipo] = useState('todos');
   const [filtroEstado, setFiltroEstado] = useState('mis_pendientes');
   const [filtroPlataforma, setFiltroPlataforma] = useState('todas');
   const [filtroGenero, setFiltroGenero] = useState('todos');
-  const [busquedaLocal, setBusquedaLocal] = useState('');
   const [ordenacion, setOrdenacion] = useState('recientes');
 
   // Modales
@@ -217,7 +199,7 @@ export default function App() {
   const [editandoAmigaId, setEditandoAmigaId] = useState(null);
 
   // Buscador API Externa
-  const [tipoBusquedaAPI, setTipoBusquedaAPI] = useState('audiovisual'); // audiovisual | libro
+  const [tipoBusquedaAPI, setTipoBusquedaAPI] = useState('audiovisual');
   const [queryAPI, setQueryAPI] = useState('');
   const [resultadosAPI, setResultadosAPI] = useState([]);
   const [loadingAPI, setLoadingAPI] = useState(false);
@@ -237,11 +219,13 @@ export default function App() {
   });
 
   // Control de novedades vistas por pestaña
-  const [ultimaVisitaTipo, setUltimaVisitaTipo] = useState({
-    pelicula: 0,
-    serie: 0,
-    libro: 0,
-    otro: 0
+  const [ultimaVisitaTipo, setUltimaVisitaTipo] = useState(() => {
+    try {
+      const guardado = localStorage.getItem('cultura_compartida_visitas');
+      return guardado ? JSON.parse(guardado) : { pelicula: 0, serie: 0, libro: 0, otro: 0 };
+    } catch {
+      return { pelicula: 0, serie: 0, libro: 0, otro: 0 };
+    }
   });
 
   // Reseña
@@ -254,7 +238,7 @@ export default function App() {
 
   const esRosa = amigaActual?.nombre?.trim().toLowerCase() === 'rosa';
 
-  // 1. INICIALIZACIÓN AUTH
+  // 1. INICIALIZACIÓN AUTH (MODO DEMO LOCAL O FIREBASE REAL)
   useEffect(() => {
     if (esModoDemoLocal) {
       setAmigas(AMIGAS_DEFAULT.map((a, idx) => ({ id: `demo-amiga-${idx}`, ...a })));
@@ -263,38 +247,56 @@ export default function App() {
       return;
     }
 
-    const initAuth = async () => {
+    let unsubscribeAuth = () => {};
+
+    const iniciarFirebaseReal = async () => {
       try {
+        const [{ initializeApp }, authMod, fsMod] = await Promise.all([
+          import('https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js'),
+          import('https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js'),
+          import('https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js')
+        ]);
+
+        const fbApp = initializeApp(firebaseConfig);
+        const fbAuth = authMod.getAuth(fbApp);
+        const fbDb = fsMod.getFirestore(fbApp);
+
+        fbRef.current = { auth: fbAuth, db: fbDb, fs: fsMod };
+
         if (typeof __initial_auth_token !== 'undefined' && __initial_auth_token) {
-          await signInWithCustomToken(auth, __initial_auth_token);
+          await authMod.signInWithCustomToken(fbAuth, __initial_auth_token);
         } else {
-          await signInAnonymously(auth);
+          await authMod.signInAnonymously(fbAuth);
         }
+
+        unsubscribeAuth = authMod.onAuthStateChanged(fbAuth, (usr) => setUser(usr));
       } catch (err) {
-        console.error('Error autenticando:', err);
+        console.error('Error iniciando Firebase:', err);
+        setAmigas(AMIGAS_DEFAULT.map((a, idx) => ({ id: `demo-amiga-${idx}`, ...a })));
+        setCatalogo(CATALOGO_DEMO_INICIAL);
+        setLoading(false);
       }
     };
 
-    initAuth();
-    const unsubscribe = onAuthStateChanged(auth, (usr) => setUser(usr));
-    return () => unsubscribe();
+    iniciarFirebaseReal();
+    return () => unsubscribeAuth();
   }, []);
 
   // 2. SINCRONIZACIÓN DE AMIGAS (FIRESTORE CON PROTECCIÓN ANTI-DUPLICADOS)
   useEffect(() => {
-    if (esModoDemoLocal || !user) return;
+    if (esModoDemoLocal || !user || !fbRef.current) return;
+    const { db, fs } = fbRef.current;
 
-    const amigasRef = collection(db, 'artifacts', appId, 'public', 'data', 'amigas');
+    const amigasRef = fs.collection(db, 'artifacts', appId, 'public', 'data', 'amigas');
 
-    const unsubscribe = onSnapshot(
+    const unsubscribe = fs.onSnapshot(
       amigasRef,
       async (snapshot) => {
         if (snapshot.empty) {
-          // Creamos cada amiga con ID fijo (su nombre en minúsculas) para evitar duplicados aunque entren varios móviles a la vez
           for (const amiga of AMIGAS_DEFAULT) {
             const idFijo = amiga.nombre.trim().toLowerCase();
-            const docFijoRef = doc(db, 'artifacts', appId, 'public', 'data', 'amigas', idFijo);
-            await setDoc(docFijoRef, amiga);
+            const docFijoRef = fs.doc(db, 'artifacts', appId, 'public', 'data', 'amigas', idFijo);
+            await fs.setDoc(docFijoRef, amiga);
           }
           return;
         }
@@ -307,8 +309,7 @@ export default function App() {
           const claveNombre = (data.nombre || '').trim().toLowerCase();
 
           if (claveNombre && nombresVistos.has(claveNombre)) {
-            // Si hay un duplicado en Firebase, lo eliminamos automáticamente
-            deleteDoc(docSnap.ref).catch(() => {});
+            fs.deleteDoc(docSnap.ref).catch(() => {});
           } else if (claveNombre) {
             nombresVistos.add(claveNombre);
             listaUnica.push({ id: docSnap.id, ...data });
@@ -329,11 +330,12 @@ export default function App() {
 
   // 3. SINCRONIZACIÓN DEL CATÁLOGO (FIRESTORE)
   useEffect(() => {
-    if (esModoDemoLocal || !user) return;
+    if (esModoDemoLocal || !user || !fbRef.current) return;
+    const { db, fs } = fbRef.current;
 
-    const itemsRef = collection(db, 'artifacts', appId, 'public', 'data', 'peliculas');
+    const itemsRef = fs.collection(db, 'artifacts', appId, 'public', 'data', 'peliculas');
 
-    const unsubscribe = onSnapshot(
+    const unsubscribe = fs.onSnapshot(
       itemsRef,
       (snapshot) => {
         const docsData = [];
@@ -344,7 +346,6 @@ export default function App() {
         setCatalogo(docsData);
         setLoading(false);
 
-        // Actualizar modalDetalle en tiempo real si está abierto
         setModalDetalle((prev) => {
           if (!prev) return null;
           return docsData.find((d) => d.id === prev.id) || null;
@@ -364,12 +365,40 @@ export default function App() {
     setAmigaActual(amiga);
   };
 
+  // GUARDAR MARCA DE VISITA EN EL DISPOSITIVO POR USUARIA
+  const guardarMarcaVisita = (nuevasVisitas) => {
+    setUltimaVisitaTipo(nuevasVisitas);
+    try {
+      if (amigaActual?.nombre) {
+        localStorage.setItem(
+          `cultura_visitas_${amigaActual.nombre.toLowerCase()}`,
+          JSON.stringify(nuevasVisitas)
+        );
+      }
+      localStorage.setItem('cultura_compartida_visitas', JSON.stringify(nuevasVisitas));
+    } catch (e) {}
+  };
+
+  useEffect(() => {
+    if (!amigaActual?.nombre) return;
+    try {
+      const guardadoUser = localStorage.getItem(
+        `cultura_visitas_${amigaActual.nombre.toLowerCase()}`
+      );
+      if (guardadoUser) {
+        setUltimaVisitaTipo(JSON.parse(guardadoUser));
+      } else {
+        setUltimaVisitaTipo({ pelicula: 0, serie: 0, libro: 0, otro: 0 });
+      }
+    } catch (e) {}
+  }, [amigaActual?.nombre]);
+
   // GESTIÓN DE INTEGRANTES (AÑADIR / EDITAR / ELIMINAR AMIGA)
   const guardarAmiga = async (e) => {
     e.preventDefault();
     if (!formAmiga.nombre.trim()) return;
 
-    if (esModoDemoLocal) {
+    if (esModoDemoLocal || !fbRef.current) {
       if (editandoAmigaId) {
         setAmigas((prev) =>
           prev.map((a) =>
@@ -390,18 +419,19 @@ export default function App() {
     }
 
     if (!user) return;
+    const { db, fs } = fbRef.current;
     try {
-      const amigasRef = collection(db, 'artifacts', appId, 'public', 'data', 'amigas');
+      const amigasRef = fs.collection(db, 'artifacts', appId, 'public', 'data', 'amigas');
 
       if (editandoAmigaId) {
-        const docRef = doc(db, 'artifacts', appId, 'public', 'data', 'amigas', editandoAmigaId);
-        await updateDoc(docRef, {
+        const docRef = fs.doc(db, 'artifacts', appId, 'public', 'data', 'amigas', editandoAmigaId);
+        await fs.updateDoc(docRef, {
           nombre: formAmiga.nombre.trim(),
           avatar: formAmiga.avatar,
           color: formAmiga.color
         });
       } else {
-        await addDoc(amigasRef, {
+        await fs.addDoc(amigasRef, {
           nombre: formAmiga.nombre.trim(),
           avatar: formAmiga.avatar,
           color: formAmiga.color
@@ -426,14 +456,15 @@ export default function App() {
   };
 
   const eliminarAmiga = async (amigaId) => {
-    if (esModoDemoLocal) {
+    if (esModoDemoLocal || !fbRef.current) {
       setAmigas((prev) => prev.filter((a) => a.id !== amigaId));
       return;
     }
     if (!user) return;
+    const { db, fs } = fbRef.current;
     try {
-      const docRef = doc(db, 'artifacts', appId, 'public', 'data', 'amigas', amigaId);
-      await deleteDoc(docRef);
+      const docRef = fs.doc(db, 'artifacts', appId, 'public', 'data', 'amigas', amigaId);
+      await fs.deleteDoc(docRef);
 
       if (editandoAmigaId === amigaId) {
         setEditandoAmigaId(null);
@@ -452,60 +483,100 @@ export default function App() {
     setLoadingAPI(true);
     try {
       if (tipoBusquedaAPI === 'libro') {
-        // Búsqueda de Libros en Google Books API en español + Open Library como respaldo
-        const resLibros = await fetch(
+        let itemsGoogle = [];
+        const resLibrosEs = await fetch(
           `https://www.googleapis.com/books/v1/volumes?q=${encodeURIComponent(queryAPI)}&langRestrict=es&maxResults=8`
         );
-        const dataLibros = await resLibros.json();
+        const dataLibrosEs = await resLibrosEs.json();
+        if (dataLibrosEs.items && dataLibrosEs.items.length > 0) {
+          itemsGoogle = dataLibrosEs.items;
+        } else {
+          const resLibrosGlobal = await fetch(
+            `https://www.googleapis.com/books/v1/volumes?q=${encodeURIComponent(queryAPI)}&maxResults=8`
+          );
+          const dataLibrosGlobal = await resLibrosGlobal.json();
+          itemsGoogle = dataLibrosGlobal.items || [];
+        }
 
-        if (dataLibros.items && dataLibros.items.length > 0) {
+        if (itemsGoogle.length > 0) {
           const librosFormateados = await Promise.all(
-            dataLibros.items.map(async (vol) => {
+            itemsGoogle.map(async (vol) => {
               const info = vol.volumeInfo || {};
               const imagen =
-                info.imageLinks?.thumbnail?.replace('http://', 'https://') ||
+                info.imageLinks?.thumbnail?.replace('http://', 'https://').replace('&edge=curl', '') ||
+                info.imageLinks?.smallThumbnail?.replace('http://', 'https://') ||
                 'https://images.unsplash.com/photo-1544947950-fa07a98d237f?w=500&q=80';
-              const descripcionLimpia = info.description
-                ? info.description.replace(/<[^>]+>/g, '')
+              const descripcionCruda = info.description
+                ? info.description.replace(/<[^>]+>/g, '').trim()
+                : '';
+
+              const sinopsisTraducida = descripcionCruda
+                ? info.language && info.language !== 'es'
+                  ? await traducirAlEspanol(descripcionCruda)
+                  : descripcionCruda
                 : 'Sin argumento disponible.';
+
+              const generoCrudo = info.categories ? info.categories.join(' / ') : 'Novela / Lectura';
+              const generoTraducido =
+                info.language && info.language !== 'es'
+                  ? await traducirAlEspanol(generoCrudo)
+                  : generoCrudo;
 
               return {
                 titulo: info.title || queryAPI,
                 tipo: 'libro',
                 year: info.publishedDate ? info.publishedDate.slice(0, 4) : '',
-                genero: info.categories ? info.categories.join(' / ') : 'Novela / Lectura',
+                genero: generoTraducido || generoCrudo,
                 director: info.authors ? info.authors.join(', ') : 'Autor/a desconocido',
                 temporadas: 0,
                 capitulosTotales: info.pageCount || 0,
                 plataforma: 'lo_tengo',
-                sinopsis: descripcionLimpia,
+                sinopsis: sinopsisTraducida,
                 poster: imagen
               };
             })
           );
           setResultadosAPI(librosFormateados);
         } else {
-          // Respaldo con Open Library (catálogo abierto internacional y en español)
           const resOpenLib = await fetch(
             `https://openlibrary.org/search.json?q=${encodeURIComponent(queryAPI)}&limit=6`
           );
           const dataOpenLib = await resOpenLib.json();
 
           if (dataOpenLib.docs && dataOpenLib.docs.length > 0) {
-            const librosOpen = dataOpenLib.docs.map((doc) => ({
-              titulo: doc.title || queryAPI,
-              tipo: 'libro',
-              year: doc.first_publish_year ? doc.first_publish_year.toString() : '',
-              genero: 'Lectura',
-              director: doc.author_name ? doc.author_name.join(', ') : 'Autor/a desconocido',
-              temporadas: 0,
-              capitulosTotales: doc.number_of_pages_median || 0,
-              plataforma: 'lo_tengo',
-              sinopsis: `Libro encontrado en catálogo abierto (${doc.title}).`,
-              poster: doc.cover_i
-                ? `https://covers.openlibrary.org/b/id/${doc.cover_i}-M.jpg`
-                : 'https://images.unsplash.com/photo-1544947950-fa07a98d237f?w=500&q=80'
-            }));
+            const librosOpen = await Promise.all(
+              dataOpenLib.docs.map(async (docItem) => {
+                let sinopsisOL = '';
+                if (docItem.key) {
+                  try {
+                    const workRes = await fetch(`https://openlibrary.org${docItem.key}.json`);
+                    const workData = await workRes.json();
+                    const rawDesc =
+                      typeof workData.description === 'string'
+                        ? workData.description
+                        : workData.description?.value || '';
+                    if (rawDesc) {
+                      sinopsisOL = await traducirAlEspanol(rawDesc);
+                    }
+                  } catch (e) {}
+                }
+
+                return {
+                  titulo: docItem.title || queryAPI,
+                  tipo: 'libro',
+                  year: docItem.first_publish_year ? docItem.first_publish_year.toString() : '',
+                  genero: 'Lectura',
+                  director: docItem.author_name ? docItem.author_name.join(', ') : 'Autor/a desconocido',
+                  temporadas: 0,
+                  capitulosTotales: docItem.number_of_pages_median || 0,
+                  plataforma: 'lo_tengo',
+                  sinopsis: sinopsisOL || `Libro "${docItem.title}" añadido al grupo.`,
+                  poster: docItem.cover_i
+                    ? `https://covers.openlibrary.org/b/id/${docItem.cover_i}-L.jpg`
+                    : 'https://images.unsplash.com/photo-1544947950-fa07a98d237f?w=500&q=80'
+                };
+              })
+            );
             setResultadosAPI(librosOpen);
           } else {
             setResultadosAPI([
@@ -525,7 +596,6 @@ export default function App() {
           }
         }
       } else {
-        // Búsqueda de Películas y Series en OMDb + traducción al español
         const response = await fetch(`https://www.omdbapi.com/?apikey=trilogy&s=${encodeURIComponent(queryAPI)}`);
         const data = await response.json();
 
@@ -604,47 +674,74 @@ export default function App() {
     }
   };
 
-  // GUARDAR EN FIRESTORE
+  // GUARDAR EN FIRESTORE O DEMO LOCAL
   const agregarItemDB = async (nuevoItem) => {
     const itemCompleto = {
       ...nuevoItem,
       recomendadoPor: amigaActual ? amigaActual.nombre : 'Amiga',
       vistasPorUsuario: {},
+      ocultoPorUsuario: {},
       progresos: {},
       reviews: [],
       chat: [],
       creadoEn: new Date().toISOString()
     };
 
-    if (esModoDemoLocal) {
+    if (esModoDemoLocal || !fbRef.current) {
       setCatalogo((prev) => [{ id: Date.now().toString(), ...itemCompleto }, ...prev]);
       setModalBusquedaOpen(false);
       setModalNuevaManual(false);
       setResultadosAPI([]);
       setQueryAPI('');
-      if (nuevoItem.tipo) {
-        setUltimaVisitaTipo((prev) => ({ ...prev, [nuevoItem.tipo]: 0 }));
+      return;
+    }
+
+    if (!user) return;
+    const { db, fs } = fbRef.current;
+    try {
+      const itemsRef = fs.collection(db, 'artifacts', appId, 'public', 'data', 'peliculas');
+      await fs.addDoc(itemsRef, itemCompleto);
+      setModalBusquedaOpen(false);
+      setModalNuevaManual(false);
+      setResultadosAPI([]);
+      setQueryAPI('');
+    } catch (error) {
+      console.error('Error guardando elemento:', error);
+    }
+  };
+
+  // OCULTAR / MOSTRAR SUGERENCIA ("NO ME INTERESA" PARTICULAR POR USUARIA)
+  const toggleNoMeInteresa = async (item, e) => {
+    if (e) e.stopPropagation();
+    if (!amigaActual) return;
+
+    const ocultosActuales = item.ocultoPorUsuario || {};
+    const estadoPrevio = !!ocultosActuales[amigaActual.nombre];
+    const nuevosOcultos = {
+      ...ocultosActuales,
+      [amigaActual.nombre]: !estadoPrevio
+    };
+
+    if (esModoDemoLocal || !fbRef.current) {
+      setCatalogo((prev) =>
+        prev.map((it) => (it.id === item.id ? { ...it, ocultoPorUsuario: nuevosOcultos } : it))
+      );
+      if (modalDetalle?.id === item.id) {
+        setModalDetalle(null);
       }
       return;
     }
 
     if (!user) return;
+    const { db, fs } = fbRef.current;
     try {
-      const itemsRef = collection(db, 'artifacts', appId, 'public', 'data', 'peliculas');
-      await addDoc(itemsRef, itemCompleto);
-      setModalBusquedaOpen(false);
-      setModalNuevaManual(false);
-      setResultadosAPI([]);
-      setQueryAPI('');
-      // Destacar la pestaña correspondiente al nuevo elemento añadido
-      if (nuevoItem.tipo) {
-        setUltimaVisitaTipo((prev) => ({
-          ...prev,
-          [nuevoItem.tipo]: 0
-        }));
+      const docRef = fs.doc(db, 'artifacts', appId, 'public', 'data', 'peliculas', item.id);
+      await fs.updateDoc(docRef, { ocultoPorUsuario: nuevosOcultos });
+      if (modalDetalle?.id === item.id) {
+        setModalDetalle(null);
       }
     } catch (error) {
-      console.error('Error guardando elemento:', error);
+      console.error('Error ocultando sugerencia:', error);
     }
   };
 
@@ -660,7 +757,7 @@ export default function App() {
       [amigaActual.nombre]: !estadoPrevio
     };
 
-    if (esModoDemoLocal) {
+    if (esModoDemoLocal || !fbRef.current) {
       setCatalogo((prev) => prev.map((it) => (it.id === item.id ? { ...it, vistasPorUsuario: nuevasVistas } : it)));
       if (modalDetalle?.id === item.id) {
         setModalDetalle((prev) => (prev ? { ...prev, vistasPorUsuario: nuevasVistas } : null));
@@ -669,9 +766,10 @@ export default function App() {
     }
 
     if (!user) return;
+    const { db, fs } = fbRef.current;
     try {
-      const docRef = doc(db, 'artifacts', appId, 'public', 'data', 'peliculas', item.id);
-      await updateDoc(docRef, { vistasPorUsuario: nuevasVistas });
+      const docRef = fs.doc(db, 'artifacts', appId, 'public', 'data', 'peliculas', item.id);
+      await fs.updateDoc(docRef, { vistasPorUsuario: nuevasVistas });
 
       if (modalDetalle?.id === item.id) {
         setModalDetalle((prev) => (prev ? { ...prev, vistasPorUsuario: nuevasVistas } : null));
@@ -683,10 +781,18 @@ export default function App() {
 
   // ACTUALIZAR PLATAFORMA / DISPONIBILIDAD
   const cambiarPlataformaDB = async (itemId, nuevaPlataforma) => {
+    if (esModoDemoLocal || !fbRef.current) {
+      setCatalogo((prev) => prev.map((it) => (it.id === itemId ? { ...it, plataforma: nuevaPlataforma } : it)));
+      if (modalDetalle?.id === itemId) {
+        setModalDetalle((prev) => (prev ? { ...prev, plataforma: nuevaPlataforma } : null));
+      }
+      return;
+    }
     if (!user) return;
+    const { db, fs } = fbRef.current;
     try {
-      const docRef = doc(db, 'artifacts', appId, 'public', 'data', 'peliculas', itemId);
-      await updateDoc(docRef, { plataforma: nuevaPlataforma });
+      const docRef = fs.doc(db, 'artifacts', appId, 'public', 'data', 'peliculas', itemId);
+      await fs.updateDoc(docRef, { plataforma: nuevaPlataforma });
       if (modalDetalle?.id === itemId) {
         setModalDetalle((prev) => (prev ? { ...prev, plataforma: nuevaPlataforma } : null));
       }
@@ -698,7 +804,7 @@ export default function App() {
   // GUARDAR RESEÑA Y NOTA
   const guardarResena = async (e) => {
     e.preventDefault();
-    if (!modalReview || !amigaActual || !user) return;
+    if (!modalReview || !amigaActual) return;
 
     const reviewObj = {
       id: Date.now().toString(),
@@ -712,9 +818,19 @@ export default function App() {
     const reviewsFiltradas = reviewsExistentes.filter((r) => r.usuario !== amigaActual.nombre);
     const reviewsActualizadas = [...reviewsFiltradas, reviewObj];
 
+    if (esModoDemoLocal || !fbRef.current) {
+      setCatalogo((prev) => prev.map((it) => (it.id === modalReview.id ? { ...it, reviews: reviewsActualizadas } : it)));
+      setModalReview(null);
+      setNuevoComentario('');
+      setNuevaNota(5);
+      return;
+    }
+
+    if (!user) return;
+    const { db, fs } = fbRef.current;
     try {
-      const docRef = doc(db, 'artifacts', appId, 'public', 'data', 'peliculas', modalReview.id);
-      await updateDoc(docRef, { reviews: reviewsActualizadas });
+      const docRef = fs.doc(db, 'artifacts', appId, 'public', 'data', 'peliculas', modalReview.id);
+      await fs.updateDoc(docRef, { reviews: reviewsActualizadas });
       setModalReview(null);
       setNuevoComentario('');
       setNuevaNota(5);
@@ -742,7 +858,7 @@ export default function App() {
     const chatActual = modalDetalle.chat || [];
     const chatActualizado = [...chatActual, nuevoMsg];
 
-    if (esModoDemoLocal) {
+    if (esModoDemoLocal || !fbRef.current) {
       setCatalogo((prev) => prev.map((it) => (it.id === modalDetalle.id ? { ...it, chat: chatActualizado } : it)));
       setModalDetalle((prev) => (prev ? { ...prev, chat: chatActualizado } : null));
       setMensajeChat('');
@@ -750,9 +866,10 @@ export default function App() {
     }
 
     if (!user) return;
+    const { db, fs } = fbRef.current;
     try {
-      const docRef = doc(db, 'artifacts', appId, 'public', 'data', 'peliculas', modalDetalle.id);
-      await updateDoc(docRef, { chat: chatActualizado });
+      const docRef = fs.doc(db, 'artifacts', appId, 'public', 'data', 'peliculas', modalDetalle.id);
+      await fs.updateDoc(docRef, { chat: chatActualizado });
       setMensajeChat('');
     } catch (error) {
       console.error('Error enviando mensaje al chat:', error);
@@ -761,15 +878,31 @@ export default function App() {
 
   // BORRAR MENSAJE DEL CHAT (SOLO ROSA)
   const eliminarMensajeChat = async (msgId, esReview = false) => {
-    if (!modalDetalle || !esRosa || !user) return;
-    try {
-      const docRef = doc(db, 'artifacts', appId, 'public', 'data', 'peliculas', modalDetalle.id);
+    if (!modalDetalle || !esRosa) return;
+
+    if (esModoDemoLocal || !fbRef.current) {
       if (esReview) {
         const filtradas = (modalDetalle.reviews || []).filter((r) => r.id !== msgId);
-        await updateDoc(docRef, { reviews: filtradas });
+        setCatalogo((prev) => prev.map((it) => (it.id === modalDetalle.id ? { ...it, reviews: filtradas } : it)));
+        setModalDetalle((prev) => (prev ? { ...prev, reviews: filtradas } : null));
       } else {
         const filtrados = (modalDetalle.chat || []).filter((m) => m.id !== msgId);
-        await updateDoc(docRef, { chat: filtrados });
+        setCatalogo((prev) => prev.map((it) => (it.id === modalDetalle.id ? { ...it, chat: filtrados } : it)));
+        setModalDetalle((prev) => (prev ? { ...prev, chat: filtrados } : null));
+      }
+      return;
+    }
+
+    if (!user) return;
+    const { db, fs } = fbRef.current;
+    try {
+      const docRef = fs.doc(db, 'artifacts', appId, 'public', 'data', 'peliculas', modalDetalle.id);
+      if (esReview) {
+        const filtradas = (modalDetalle.reviews || []).filter((r) => r.id !== msgId);
+        await fs.updateDoc(docRef, { reviews: filtradas });
+      } else {
+        const filtrados = (modalDetalle.chat || []).filter((m) => m.id !== msgId);
+        await fs.updateDoc(docRef, { chat: filtrados });
       }
     } catch (error) {
       console.error('Error eliminando mensaje:', error);
@@ -778,10 +911,17 @@ export default function App() {
 
   // VACIAR TODO EL CHAT (SOLO ROSA)
   const vaciarTodoElChat = async () => {
-    if (!modalDetalle || !esRosa || !user) return;
+    if (!modalDetalle || !esRosa) return;
+    if (esModoDemoLocal || !fbRef.current) {
+      setCatalogo((prev) => prev.map((it) => (it.id === modalDetalle.id ? { ...it, chat: [] } : it)));
+      setModalDetalle((prev) => (prev ? { ...prev, chat: [] } : null));
+      return;
+    }
+    if (!user) return;
+    const { db, fs } = fbRef.current;
     try {
-      const docRef = doc(db, 'artifacts', appId, 'public', 'data', 'peliculas', modalDetalle.id);
-      await updateDoc(docRef, { chat: [] });
+      const docRef = fs.doc(db, 'artifacts', appId, 'public', 'data', 'peliculas', modalDetalle.id);
+      await fs.updateDoc(docRef, { chat: [] });
     } catch (error) {
       console.error('Error vaciando chat:', error);
     }
@@ -790,10 +930,16 @@ export default function App() {
   // ELIMINAR TÍTULO INDIVIDUAL
   const eliminarItem = async (itemId, e) => {
     if (e) e.stopPropagation();
+    if (esModoDemoLocal || !fbRef.current) {
+      setCatalogo((prev) => prev.filter((it) => it.id !== itemId));
+      if (modalDetalle?.id === itemId) setModalDetalle(null);
+      return;
+    }
     if (!user) return;
+    const { db, fs } = fbRef.current;
     try {
-      const docRef = doc(db, 'artifacts', appId, 'public', 'data', 'peliculas', itemId);
-      await deleteDoc(docRef);
+      const docRef = fs.doc(db, 'artifacts', appId, 'public', 'data', 'peliculas', itemId);
+      await fs.deleteDoc(docRef);
       if (modalDetalle?.id === itemId) setModalDetalle(null);
     } catch (error) {
       console.error('Error eliminando:', error);
@@ -819,19 +965,23 @@ export default function App() {
     return !!(item.vistasPorUsuario && item.vistasPorUsuario[nombre]);
   };
 
+  const estaOcultoParaAmiga = (item, nombre) => {
+    return !!(item.ocultoPorUsuario && item.ocultoPorUsuario[nombre]);
+  };
+
   const totalVistasGrupo = (item) => {
     if (!item.vistasPorUsuario) return 0;
     return Object.values(item.vistasPorUsuario).filter(Boolean).length;
   };
 
-  // Detectar si una pestaña tiene elementos recientes (últimas 48 horas y no revisados en esta sesión)
+  // Detectar si una pestaña tiene elementos nuevos que esta usuaria aún no ha entrado a ver
   const hayNovedadEnTipo = (tipo) => {
-    const hace48h = Date.now() - 48 * 60 * 60 * 1000;
     const ultimoVisto = ultimaVisitaTipo[tipo] || 0;
     return catalogo.some((item) => {
       if (item.tipo !== tipo) return false;
+      if (miNombre && estaOcultoParaAmiga(item, miNombre)) return false;
       const fechaCreacion = item.creadoEn ? new Date(item.creadoEn).getTime() : 0;
-      return fechaCreacion > hace48h && fechaCreacion > ultimoVisto;
+      return fechaCreacion > ultimoVisto;
     });
   };
 
@@ -839,10 +989,10 @@ export default function App() {
     setFiltroTipo(nuevoTipo);
     setFiltroPlataforma('todas');
     if (nuevoTipo !== 'todos') {
-      setUltimaVisitaTipo((prev) => ({
-        ...prev,
+      guardarMarcaVisita({
+        ...ultimaVisitaTipo,
         [nuevoTipo]: Date.now()
-      }));
+      });
     }
   };
 
@@ -899,143 +1049,7 @@ export default function App() {
               ))}
             </div>
           )}
-
-          <div className="pt-2 border-t border-slate-800/80 flex justify-center">
-            <button
-              onClick={() => setModalGestionAmigas(true)}
-              className="text-xs text-purple-300 hover:text-purple-200 flex items-center gap-1.5 font-semibold py-1.5 px-3 rounded-xl bg-purple-950/50 border border-purple-700/40"
-            >
-              <UserPlus className="w-3.5 h-3.5" />
-              <span>Añadir o editar nombres</span>
-            </button>
-          </div>
         </div>
-
-        {/* MODAL GESTIONAR AMIGAS DESDE PORTADA */}
-        {modalGestionAmigas && (
-          <div className="fixed inset-0 z-50 bg-slate-950/85 backdrop-blur-sm flex items-center justify-center p-4">
-            <div className="bg-slate-900 border border-slate-800 rounded-3xl w-full max-w-lg overflow-hidden shadow-2xl p-5 space-y-5 text-left">
-              <div className="flex items-center justify-between border-b border-slate-800 pb-3">
-                <div className="flex items-center space-x-2 text-rose-300">
-                  <Settings className="w-5 h-5" />
-                  <h3 className="text-base font-bold text-white">Gestionar Grupo de Amigas</h3>
-                </div>
-                <button onClick={() => setModalGestionAmigas(false)} className="text-slate-400 hover:text-white">
-                  <X className="w-5 h-5" />
-                </button>
-              </div>
-
-              <form onSubmit={guardarAmiga} className="bg-slate-800/80 p-3.5 rounded-2xl border border-slate-700/80 space-y-3">
-                <h4 className="text-xs font-bold text-slate-300">
-                  {editandoAmigaId ? 'Editar perfil de amiga' : 'Añadir nueva amiga'}
-                </h4>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <div>
-                    <label className="text-[11px] text-slate-400 block mb-1">Nombre *</label>
-                    <input
-                      type="text"
-                      required
-                      placeholder="Ej. María"
-                      value={formAmiga.nombre}
-                      onChange={(e) => setFormAmiga({ ...formAmiga, nombre: e.target.value })}
-                      className="w-full bg-slate-900 border border-slate-700 text-white rounded-xl px-3 py-1.5 text-xs focus:outline-none focus:border-rose-500"
-                    />
-                  </div>
-                  <div>
-                    <label className="text-[11px] text-slate-400 block mb-1">Color de perfil</label>
-                    <select
-                      value={formAmiga.color}
-                      onChange={(e) => setFormAmiga({ ...formAmiga, color: e.target.value })}
-                      className="w-full bg-slate-900 border border-slate-700 text-white rounded-xl px-2 py-1.5 text-xs focus:outline-none"
-                    >
-                      {COLORES_AMIGA.map((c) => (
-                        <option key={c.class} value={c.class}>
-                          {c.nombre}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                </div>
-                <div>
-                  <label className="text-[11px] text-slate-400 block mb-1">Elige un Avatar / Icono</label>
-                  <div className="flex flex-wrap gap-1.5">
-                    {AVATARES_DISPONIBLES.map((av) => (
-                      <button
-                        key={av}
-                        type="button"
-                        onClick={() => setFormAmiga({ ...formAmiga, avatar: av })}
-                        className={`p-1.5 rounded-xl text-sm transition ${
-                          formAmiga.avatar === av
-                            ? 'bg-rose-600 text-white ring-2 ring-white scale-110'
-                            : 'bg-slate-900 text-slate-300 hover:bg-slate-700'
-                        }`}
-                      >
-                        {av}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-                <div className="flex justify-end space-x-2 pt-1">
-                  {editandoAmigaId && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setEditandoAmigaId(null);
-                        setFormAmiga({ id: '', nombre: '', avatar: '🌸', color: 'bg-pink-500' });
-                      }}
-                      className="px-3 py-1.5 bg-slate-700 text-slate-300 text-xs rounded-xl"
-                    >
-                      Cancelar
-                    </button>
-                  )}
-                  <button
-                    type="submit"
-                    className="px-4 py-1.5 bg-rose-600 hover:bg-rose-500 text-white font-bold text-xs rounded-xl shadow-md"
-                  >
-                    {editandoAmigaId ? 'Guardar Cambios' : 'Añadir Amiga'}
-                  </button>
-                </div>
-              </form>
-
-              <div className="space-y-2 max-h-52 overflow-y-auto pr-1">
-                <h4 className="text-xs font-bold text-slate-400">Integrantes del grupo ({amigas.length}):</h4>
-                {amigas.map((amiga) => (
-                  <div
-                    key={amiga.id}
-                    className="flex items-center justify-between bg-slate-800/50 p-2.5 rounded-xl border border-slate-700/50"
-                  >
-                    <div className="flex items-center space-x-2">
-                      <span
-                        className={`w-7 h-7 rounded-lg ${
-                          amiga.color || 'bg-rose-500'
-                        } flex items-center justify-center text-sm`}
-                      >
-                        {amiga.avatar || '🌸'}
-                      </span>
-                      <span className="text-xs font-bold text-white">{amiga.nombre}</span>
-                    </div>
-                    <div className="flex items-center space-x-1">
-                      <button
-                        onClick={() => prepararEdicionAmiga(amiga)}
-                        className="p-1.5 text-slate-400 hover:text-white bg-slate-700/50 rounded-lg text-xs"
-                        title="Editar"
-                      >
-                        <Edit3 className="w-3.5 h-3.5" />
-                      </button>
-                      <button
-                        onClick={() => eliminarAmiga(amiga.id)}
-                        className="p-1.5 text-slate-400 hover:text-red-400 bg-slate-700/50 rounded-lg text-xs"
-                        title="Eliminar perfil"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </div>
-          </div>
-        )}
       </div>
     );
   }
@@ -1049,18 +1063,31 @@ export default function App() {
 
   const catalogoFiltrado = catalogo
     .filter((item) => {
+      const ocultoParaMi = miNombre ? estaOcultoParaAmiga(item, miNombre) : false;
+
+      if (filtroEstado === 'no_me_interesa') {
+        if (!ocultoParaMi) return false;
+      } else {
+        if (ocultoParaMi) return false;
+      }
+
       if (filtroTipo === 'pelicula' && item.tipo !== 'pelicula') return false;
       if (filtroTipo === 'serie' && item.tipo !== 'serie') return false;
       if (filtroTipo === 'libro' && item.tipo !== 'libro') return false;
       if (filtroTipo === 'otro' && item.tipo !== 'otro') return false;
 
-      if (filtroTipo !== 'otro' && filtroPlataforma !== 'todas' && item.plataforma !== filtroPlataforma)
+      if (
+        (filtroTipo === 'pelicula' || filtroTipo === 'serie') &&
+        filtroPlataforma !== 'todas' &&
+        item.plataforma !== filtroPlataforma
+      ) {
         return false;
+      }
 
       const yoLaVi = miNombre ? contarVistasAmiga(item, miNombre) : false;
       const cuantasLaVieron = totalVistasGrupo(item);
 
-      if (filtroTipo !== 'otro') {
+      if (filtroTipo !== 'otro' && filtroEstado !== 'no_me_interesa') {
         if (filtroEstado === 'mis_pendientes' && yoLaVi) return false;
         if (filtroEstado === 'mis_vistas' && !yoLaVi) return false;
         if (filtroEstado === 'nadie_ha_visto' && cuantasLaVieron > 0) return false;
@@ -1069,14 +1096,6 @@ export default function App() {
 
       if (filtroGenero !== 'todos' && (!item.genero || !item.genero.includes(filtroGenero))) return false;
 
-      if (busquedaLocal.trim()) {
-        const q = busquedaLocal.toLowerCase();
-        const coincideTitulo = item.titulo?.toLowerCase().includes(q);
-        const coincideDirector = item.director?.toLowerCase().includes(q);
-        const coincideRecomendador = item.recomendadoPor?.toLowerCase().includes(q);
-        return coincideTitulo || coincideDirector || coincideRecomendador;
-      }
-
       return true;
     })
     .sort((a, b) => {
@@ -1084,59 +1103,39 @@ export default function App() {
       return new Date(b.creadoEn || 0) - new Date(a.creadoEn || 0);
     });
 
-  const opcionesPlataformaFiltro = filtroTipo === 'libro' ? PLATAFORMAS_LIBROS : PLATAFORMAS;
-
   return (
     <div className="min-h-screen bg-slate-950 text-slate-100 font-sans selection:bg-rose-500 selection:text-white pb-16">
-      {/* HEADER LIMPIO SIN BARRA DE PERFILES */}
+      {/* HEADER LIMPIO: TODAS VEN "NUEVA SUGERENCIA" CON PROTAGONISMO, SOLO ROSA VE "AMIGAS" */}
       <header className="relative bg-gradient-to-r from-rose-950 via-purple-950 to-slate-900 border-b border-rose-900/30 sticky top-0 z-30 backdrop-blur-md bg-opacity-95 shadow-xl">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-3.5">
-          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+          <div className="flex flex-wrap items-center justify-between gap-3">
             {/* Logo */}
-            <div className="flex items-center justify-between">
-              <div className="flex items-center space-x-3">
-                <div className="p-2.5 bg-gradient-to-tr from-rose-500 to-purple-600 rounded-2xl shadow-lg shadow-rose-500/20 text-white">
-                  <Sparkles className="w-6 h-6" />
-                </div>
-                <div>
-                  <h1 className="text-xl sm:text-2xl font-black bg-gradient-to-r from-rose-300 via-pink-200 to-purple-300 bg-clip-text text-transparent tracking-tight">
-                    Cultura compartida ✨
-                  </h1>
-                  <p className="text-[11px] text-rose-300/70 font-medium">
-                    Cine, series, libros y planes culturales en grupo
-                  </p>
-                </div>
+            <div className="flex items-center space-x-3">
+              <div className="p-2.5 bg-gradient-to-tr from-rose-500 to-purple-600 rounded-2xl shadow-lg shadow-rose-500/20 text-white">
+                <Sparkles className="w-6 h-6" />
+              </div>
+              <div>
+                <h1 className="text-xl sm:text-2xl font-black bg-gradient-to-r from-rose-300 via-pink-200 to-purple-300 bg-clip-text text-transparent tracking-tight">
+                  Cultura compartida ✨
+                </h1>
+                <p className="text-[11px] text-rose-300/70 font-medium">
+                  Hola, <strong className="text-rose-200">{amigaActual?.avatar} {amigaActual?.nombre}</strong>
+                </p>
               </div>
             </div>
 
-            {/* Acciones Header: Usuaria activa, Gestionar Amigas y Añadir */}
-            <div className="flex flex-wrap items-center justify-between sm:justify-end gap-2">
-              <button
-                onClick={() => setAmigaActual(null)}
-                title="Cambiar de perfil"
-                className="flex items-center space-x-1.5 px-3 py-1.5 rounded-xl bg-slate-900/90 hover:bg-slate-800 border border-rose-500/30 text-xs font-semibold text-slate-200 transition"
-              >
-                <span className="text-sm">{amigaActual?.avatar || '🌸'}</span>
-                <span className="text-rose-200 font-bold">{amigaActual?.nombre}</span>
-                <span className="text-[10px] text-slate-400 pl-1 border-l border-slate-700">Cambiar</span>
-              </button>
-
-              <button
-                onClick={() => setModalGestionAmigas(true)}
-                title="Añadir o editar amigas"
-                className="p-2 bg-purple-900/50 hover:bg-purple-800 text-purple-300 rounded-xl border border-purple-500/30 text-xs flex items-center gap-1 transition"
-              >
-                <UserPlus className="w-3.5 h-3.5" />
-                <span className="hidden md:inline font-bold">Amigas</span>
-              </button>
-
-              <button
-                onClick={() => setModalAyuda(true)}
-                title="¿Cómo funciona?"
-                className="p-2 bg-slate-800 hover:bg-slate-700 text-purple-300 rounded-xl border border-purple-500/30 text-xs flex items-center gap-1.5 font-medium transition"
-              >
-                <HelpCircle className="w-4 h-4 text-purple-400" />
-              </button>
+            {/* Acciones Header */}
+            <div className="flex items-center gap-2.5">
+              {esRosa && (
+                <button
+                  onClick={() => setModalGestionAmigas(true)}
+                  title="Añadir o editar amigas (Solo Rosa)"
+                  className="p-2.5 bg-purple-900/50 hover:bg-purple-800 text-purple-200 rounded-xl border border-purple-500/30 text-xs flex items-center gap-1.5 transition"
+                >
+                  <UserPlus className="w-4 h-4" />
+                  <span className="hidden sm:inline font-bold">Amigas</span>
+                </button>
+              )}
 
               <button
                 onClick={() => {
@@ -1159,10 +1158,18 @@ export default function App() {
                     setModalBusquedaOpen(true);
                   }
                 }}
-                className="flex items-center justify-center space-x-1.5 px-4 py-2 bg-gradient-to-r from-rose-500 to-purple-600 hover:from-rose-600 hover:to-purple-700 text-white font-bold rounded-xl shadow-lg shadow-rose-500/25 transition transform hover:-translate-y-0.5 text-xs"
+                className="flex items-center justify-center space-x-2 px-5 py-2.5 sm:px-6 sm:py-3 bg-gradient-to-r from-rose-500 via-pink-600 to-purple-600 hover:from-rose-400 hover:to-purple-500 text-white font-black rounded-2xl shadow-xl shadow-rose-500/30 ring-2 ring-rose-300/30 transition transform hover:-translate-y-0.5 text-xs sm:text-sm"
               >
-                <Plus className="w-4 h-4" />
-                <span>{filtroTipo === 'otro' ? 'Proponer Plan' : 'Añadir Título'}</span>
+                <Plus className="w-5 h-5" />
+                <span>Nueva sugerencia</span>
+              </button>
+
+              <button
+                onClick={() => setModalAyuda(true)}
+                title="¿Cómo funciona?"
+                className="p-2.5 bg-slate-800 hover:bg-slate-700 text-purple-300 rounded-xl border border-purple-500/30 text-xs flex items-center transition"
+              >
+                <HelpCircle className="w-4 h-4 text-purple-400" />
               </button>
             </div>
           </div>
@@ -1171,99 +1178,82 @@ export default function App() {
 
       {/* CONTENIDO PRINCIPAL */}
       <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-6 space-y-6">
-        {/* BARRA DE FILTROS */}
+        {/* BARRA DE FILTROS: PRIMERO LOS 4 APARTADOS, LUEGO PLATAFORMAS SOLO EN PELIS/SERIES */}
         <section className="bg-slate-900/90 border border-slate-800 rounded-3xl p-4 shadow-xl space-y-4">
-          {/* Fila 1: Filtro por Plataformas / Disponibilidad (se oculta en Otros) */}
-          {filtroTipo !== 'otro' && (
-            <>
-              <div className="space-y-1.5">
-                <label className="text-[11px] font-bold text-slate-400 uppercase tracking-wider flex items-center gap-1.5">
-                  <Tv2 className="w-3.5 h-3.5 text-purple-400" />
-                  {filtroTipo === 'libro'
-                    ? 'Filtrar Libros por Disponibilidad:'
-                    : 'Filtrar por Plataforma de Streaming:'}
-                </label>
+          {/* Fila 1: LOS 4 APARTADOS PRINCIPALES PRIMERO */}
+          <div className="flex items-center bg-slate-800/90 p-1.5 rounded-2xl border border-slate-700 w-full justify-start sm:justify-center overflow-x-auto gap-1.5">
+            {[
+              { id: 'todos', label: 'Todo', icon: Layers, tieneNovedad: false },
+              { id: 'pelicula', label: 'Películas', icon: Film, tieneNovedad: hayNovedadEnTipo('pelicula') },
+              { id: 'serie', label: 'Series', icon: Tv, tieneNovedad: hayNovedadEnTipo('serie') },
+              { id: 'libro', label: 'Libros', icon: BookOpen, tieneNovedad: hayNovedadEnTipo('libro') },
+              { id: 'otro', label: 'Otros', icon: Sparkles, tieneNovedad: hayNovedadEnTipo('otro') }
+            ].map((t) => {
+              const Icon = t.icon;
+              const activa = filtroTipo === t.id;
+              return (
+                <button
+                  key={t.id}
+                  onClick={() => seleccionarPestanaTipo(t.id)}
+                  className={`relative flex items-center space-x-1.5 px-4 py-2 rounded-xl text-xs sm:text-sm font-bold transition-all shrink-0 ${
+                    activa
+                      ? 'bg-gradient-to-r from-rose-500 to-purple-600 text-white shadow-md'
+                      : t.tieneNovedad
+                      ? 'bg-amber-500/20 text-amber-200 border border-amber-400/60 shadow-sm shadow-amber-500/20 animate-pulse'
+                      : 'text-slate-400 hover:text-white'
+                  }`}
+                >
+                  <Icon className="w-4 h-4" />
+                  <span>{t.label}</span>
+                  {t.tieneNovedad && !activa && (
+                    <span className="ml-1 inline-flex items-center px-1.5 py-0.5 rounded-full text-[9px] font-black bg-amber-400 text-slate-950">
+                      ¡Nuevo!
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </div>
 
-                <div className="flex items-center gap-1.5 overflow-x-auto pb-1 scrollbar-thin">
+          {/* Fila 2: Plataformas (SOLO cuando entramos en Películas o Series) */}
+          {(filtroTipo === 'pelicula' || filtroTipo === 'serie') && (
+            <div className="space-y-1.5 pt-1 border-t border-slate-800/80">
+              <label className="text-[11px] font-bold text-slate-400 uppercase tracking-wider flex items-center gap-1.5">
+                <Tv2 className="w-3.5 h-3.5 text-purple-400" />
+                Filtrar por Plataforma:
+              </label>
+
+              <div className="flex items-center gap-1.5 overflow-x-auto pb-1 scrollbar-thin">
+                <button
+                  onClick={() => setFiltroPlataforma('todas')}
+                  className={`px-3 py-1.5 rounded-xl text-xs font-semibold shrink-0 transition ${
+                    filtroPlataforma === 'todas'
+                      ? 'bg-rose-500 text-white shadow-md'
+                      : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
+                  }`}
+                >
+                  Todas
+                </button>
+                {PLATAFORMAS.map((plat) => (
                   <button
-                    onClick={() => setFiltroPlataforma('todas')}
-                    className={`px-3 py-1.5 rounded-xl text-xs font-semibold shrink-0 transition ${
-                      filtroPlataforma === 'todas'
-                        ? 'bg-rose-500 text-white shadow-md'
-                        : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
+                    key={plat.id}
+                    onClick={() => setFiltroPlataforma(plat.id)}
+                    className={`px-3 py-1.5 rounded-xl text-xs font-semibold shrink-0 border transition ${
+                      filtroPlataforma === plat.id
+                        ? `${plat.color} ring-2 ring-white/50 scale-105 shadow-lg`
+                        : 'bg-slate-800/80 text-slate-400 border-slate-700 hover:text-slate-200'
                     }`}
                   >
-                    {filtroTipo === 'libro' ? 'Todos los Libros' : 'Todas las Plataformas'}
+                    {plat.nombre}
                   </button>
-                  {opcionesPlataformaFiltro.map((plat) => (
-                    <button
-                      key={plat.id}
-                      onClick={() => setFiltroPlataforma(plat.id)}
-                      className={`px-3 py-1.5 rounded-xl text-xs font-semibold shrink-0 border transition ${
-                        filtroPlataforma === plat.id
-                          ? `${plat.color} ring-2 ring-white/50 scale-105 shadow-lg`
-                          : 'bg-slate-800/80 text-slate-400 border-slate-700 hover:text-slate-200'
-                      }`}
-                    >
-                      {plat.nombre}
-                    </button>
-                  ))}
-                </div>
+                ))}
               </div>
-
-              <div className="h-px bg-slate-800/80 w-full" />
-            </>
+            </div>
           )}
 
-          {/* Fila 2: Buscador, Pestañas Principales con aviso de novedad y Estado Personal */}
-          <div className="flex flex-col lg:flex-row gap-3 items-center justify-between">
-            <div className="relative w-full lg:w-56">
-              <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
-              <input
-                type="text"
-                placeholder="Buscar título, autor o plan..."
-                value={busquedaLocal}
-                onChange={(e) => setBusquedaLocal(e.target.value)}
-                className="w-full bg-slate-800 text-slate-100 text-xs rounded-xl pl-9 pr-3 py-2 border border-slate-700 focus:outline-none focus:border-rose-500 transition"
-              />
-            </div>
-
-            {/* PESTAÑAS PRINCIPALES CON INDICADOR DESTACADO SI HAY ALGO NUEVO */}
-            <div className="flex items-center bg-slate-800 p-1.5 rounded-2xl border border-slate-700 w-full lg:w-auto justify-start sm:justify-center overflow-x-auto gap-1">
-              {[
-                { id: 'todos', label: 'Todo', icon: Layers, tieneNovedad: false },
-                { id: 'pelicula', label: 'Películas', icon: Film, tieneNovedad: hayNovedadEnTipo('pelicula') },
-                { id: 'serie', label: 'Series', icon: Tv, tieneNovedad: hayNovedadEnTipo('serie') },
-                { id: 'libro', label: 'Libros', icon: BookOpen, tieneNovedad: hayNovedadEnTipo('libro') },
-                { id: 'otro', label: 'Otros', icon: Sparkles, tieneNovedad: hayNovedadEnTipo('otro') }
-              ].map((t) => {
-                const Icon = t.icon;
-                const activa = filtroTipo === t.id;
-                return (
-                  <button
-                    key={t.id}
-                    onClick={() => seleccionarPestanaTipo(t.id)}
-                    className={`relative flex items-center space-x-1.5 px-3 py-1.5 rounded-xl text-xs font-bold transition-all shrink-0 ${
-                      activa
-                        ? 'bg-gradient-to-r from-rose-500 to-purple-600 text-white shadow-md'
-                        : t.tieneNovedad
-                        ? 'bg-amber-500/20 text-amber-200 border border-amber-400/60 shadow-sm shadow-amber-500/20 animate-pulse'
-                        : 'text-slate-400 hover:text-white'
-                    }`}
-                  >
-                    <Icon className="w-3.5 h-3.5" />
-                    <span>{t.label}</span>
-                    {t.tieneNovedad && !activa && (
-                      <span className="ml-1 inline-flex items-center px-1.5 py-0.2 rounded-full text-[9px] font-black bg-amber-400 text-slate-950">
-                        ¡Nuevo!
-                      </span>
-                    )}
-                  </button>
-                );
-              })}
-            </div>
-
-            {filtroTipo !== 'otro' && (
+          {/* Fila 3: Estados personales (Pendientes, Vistas/Leídos, Grupo, No me interesa) */}
+          <div className="flex flex-col lg:flex-row gap-3 items-center justify-between pt-1 border-t border-slate-800/80">
+            {filtroTipo !== 'otro' ? (
               <div className="flex flex-wrap items-center justify-center gap-1.5 w-full lg:w-auto">
                 {[
                   { id: 'mis_pendientes', label: `Pendientes (${amigaActual?.nombre || 'Yo'})`, icon: Clock },
@@ -1277,7 +1267,8 @@ export default function App() {
                     id: 'nadie_ha_visto',
                     label: filtroTipo === 'libro' ? 'Nadie ha leído' : 'Nadie ha visto',
                     icon: Users
-                  }
+                  },
+                  { id: 'no_me_interesa', label: 'Ocultas por mí', icon: X }
                 ].map((tab) => {
                   const Icon = tab.icon;
                   const isActive = filtroEstado === tab.id;
@@ -1296,6 +1287,29 @@ export default function App() {
                     </button>
                   );
                 })}
+              </div>
+            ) : (
+              <div className="flex items-center gap-2">
+                <button
+                  onClick={() => setFiltroEstado('mis_pendientes')}
+                  className={`px-3 py-1.5 rounded-xl text-xs font-semibold ${
+                    filtroEstado !== 'no_me_interesa'
+                      ? 'bg-purple-600 text-white'
+                      : 'bg-slate-800 text-slate-400'
+                  }`}
+                >
+                  Planes activos
+                </button>
+                <button
+                  onClick={() => setFiltroEstado('no_me_interesa')}
+                  className={`px-3 py-1.5 rounded-xl text-xs font-semibold ${
+                    filtroEstado === 'no_me_interesa'
+                      ? 'bg-purple-600 text-white'
+                      : 'bg-slate-800 text-slate-400'
+                  }`}
+                >
+                  Ocultos por mí
+                </button>
               </div>
             )}
 
@@ -1339,41 +1353,45 @@ export default function App() {
           <div className="text-center py-16 bg-slate-900/50 rounded-3xl border border-slate-800 p-8 space-y-3">
             <Smile className="w-12 h-12 text-slate-500 mx-auto" />
             <h3 className="text-lg font-bold text-slate-300">
-              {filtroTipo === 'otro'
+              {filtroEstado === 'no_me_interesa'
+                ? 'No tienes sugerencias ocultas'
+                : filtroTipo === 'otro'
                 ? 'Aún no hay exposiciones, conciertos ni otros planes propuestos'
-                : 'No hay títulos en esta vista'}
+                : 'No hay sugerencias en esta vista'}
             </h3>
             <p className="text-xs text-slate-500 max-w-md mx-auto">
-              {filtroTipo === 'otro'
-                ? 'Pulsa "Proponer Plan" para compartir una exposición, concierto, obra de teatro o actividad y comentarlo juntas en el chat.'
-                : 'Prueba a cambiar los filtros de arriba o haz clic en "Añadir Título" para proponer películas, series, libros o planes culturales.'}
+              {filtroEstado === 'no_me_interesa'
+                ? 'Aquí aparecerán las sugerencias que marques como "No me interesa" por si algún día quieres recuperarlas.'
+                : 'Prueba a cambiar los filtros de arriba o pulsa "Nueva sugerencia" para proponer algo al grupo.'}
             </p>
-            <button
-              onClick={() => {
-                if (filtroTipo === 'otro') {
-                  setFormManual({
-                    titulo: '',
-                    tipo: 'otro',
-                    year: '',
-                    genero: 'Exposición / Concierto',
-                    director: '',
-                    temporadas: 0,
-                    capitulosTotales: 0,
-                    plataforma: 'cine',
-                    sinopsis: '',
-                    poster: ''
-                  });
-                  setModalNuevaManual(true);
-                } else {
-                  setTipoBusquedaAPI(filtroTipo === 'libro' ? 'libro' : 'audiovisual');
-                  setModalBusquedaOpen(true);
-                }
-              }}
-              className="inline-flex items-center space-x-2 px-4 py-2 mt-2 bg-gradient-to-r from-rose-500 to-purple-600 text-white font-bold rounded-xl shadow-md text-xs"
-            >
-              <Plus className="w-4 h-4" />
-              <span>{filtroTipo === 'otro' ? 'Proponer Plan Cultural' : 'Añadir Título'}</span>
-            </button>
+            {filtroEstado !== 'no_me_interesa' && (
+              <button
+                onClick={() => {
+                  if (filtroTipo === 'otro') {
+                    setFormManual({
+                      titulo: '',
+                      tipo: 'otro',
+                      year: '',
+                      genero: 'Exposición / Concierto',
+                      director: '',
+                      temporadas: 0,
+                      capitulosTotales: 0,
+                      plataforma: 'cine',
+                      sinopsis: '',
+                      poster: ''
+                    });
+                    setModalNuevaManual(true);
+                  } else {
+                    setTipoBusquedaAPI(filtroTipo === 'libro' ? 'libro' : 'audiovisual');
+                    setModalBusquedaOpen(true);
+                  }
+                }}
+                className="inline-flex items-center space-x-2 px-5 py-2.5 mt-2 bg-gradient-to-r from-rose-500 to-purple-600 text-white font-bold rounded-xl shadow-md text-xs"
+              >
+                <Plus className="w-4 h-4" />
+                <span>Nueva sugerencia</span>
+              </button>
+            )}
           </div>
         ) : (
           <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-4 md:gap-5">
@@ -1381,6 +1399,7 @@ export default function App() {
               const promedio = calcularPromedio(item.reviews);
               const numReviews = item.reviews?.length || 0;
               const yoLaVi = miNombre ? contarVistasAmiga(item, miNombre) : false;
+              const ocultoParaMi = miNombre ? estaOcultoParaAmiga(item, miNombre) : false;
               const cuantasLaVieron = totalVistasGrupo(item);
               const esSerie = item.tipo === 'serie';
               const esLibro = item.tipo === 'libro';
@@ -1441,7 +1460,7 @@ export default function App() {
                     </div>
                   </div>
 
-                  {/* INFO Y BOTÓN */}
+                  {/* INFO Y BOTONES */}
                   <div className="p-3 space-y-2 flex-1 flex flex-col justify-between">
                     <div>
                       <div className="flex items-center justify-between text-[10px] text-slate-400 mb-0.5">
@@ -1488,6 +1507,12 @@ export default function App() {
                         <div className="w-full flex items-center justify-center space-x-1.5 py-1.5 rounded-xl text-xs font-bold bg-fuchsia-950/70 border border-fuchsia-500/40 text-fuchsia-200 group-hover:bg-fuchsia-900/70 transition">
                           <span>💬 Entrar al chat ({totalMensajes})</span>
                         </div>
+                        <button
+                          onClick={(e) => toggleNoMeInteresa(item, e)}
+                          className="w-full py-1 rounded-lg text-[10px] font-semibold text-slate-400 hover:text-rose-300 hover:bg-slate-800/80 transition"
+                        >
+                          {ocultoParaMi ? '↩ Volver a mostrar en mi muro' : '✕ No me interesa'}
+                        </button>
                       </div>
                     ) : (
                       <div className="pt-2 border-t border-slate-800/70 space-y-1.5">
@@ -1532,6 +1557,13 @@ export default function App() {
                               <span>{esLibro ? 'Marcar leído' : 'Marcar vista'}</span>
                             </>
                           )}
+                        </button>
+
+                        <button
+                          onClick={(e) => toggleNoMeInteresa(item, e)}
+                          className="w-full py-1 rounded-lg text-[10px] font-semibold text-slate-400 hover:text-rose-300 hover:bg-slate-800/80 transition"
+                        >
+                          {ocultoParaMi ? '↩ Volver a mostrar en mi muro' : '✕ No me interesa'}
                         </button>
                       </div>
                     )}
@@ -1690,14 +1722,14 @@ export default function App() {
         </div>
       )}
 
-      {/* MODAL BÚSQUEDA / AÑADIR */}
+      {/* MODAL BÚSQUEDA / NUEVA SUGERENCIA */}
       {modalBusquedaOpen && (
         <div className="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-4">
           <div className="bg-slate-900 border border-slate-800 rounded-3xl w-full max-w-2xl overflow-hidden shadow-2xl flex flex-col max-h-[90vh]">
             <div className="p-4 sm:p-5 border-b border-slate-800 flex items-center justify-between">
               <div className="flex items-center space-x-2">
-                <Search className="w-5 h-5 text-rose-400" />
-                <h3 className="text-base font-bold text-white">Añadir a la Biblioteca</h3>
+                <Plus className="w-5 h-5 text-rose-400" />
+                <h3 className="text-base font-bold text-white">Nueva sugerencia para el grupo</h3>
               </div>
               <button
                 onClick={() => setModalBusquedaOpen(false)}
@@ -1766,44 +1798,22 @@ export default function App() {
 
               <div className="flex items-center justify-between text-xs text-slate-400 pt-1">
                 <span>¿Quieres proponer una exposición, concierto o plan?</span>
-                <div className="flex items-center gap-3">
-                  {tipoBusquedaAPI === 'libro' && queryAPI.trim() && (
-                    <>
-                      <a
-                        href={`https://www.lecturalia.com/buscar?q=${encodeURIComponent(queryAPI)}`}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="text-emerald-400 hover:underline font-semibold"
-                      >
-                        Buscar en Lecturalia ↗
-                      </a>
-                      <a
-                        href={`https://www.casadellibro.com/?q=${encodeURIComponent(queryAPI)}`}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="text-amber-400 hover:underline font-semibold"
-                      >
-                        Casa del Libro ↗
-                      </a>
-                    </>
-                  )}
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setModalBusquedaOpen(false);
-                      setFormManual((prev) => ({
-                        ...prev,
-                        tipo: tipoBusquedaAPI === 'libro' ? 'libro' : 'pelicula',
-                        plataforma: tipoBusquedaAPI === 'libro' ? 'lo_tengo' : 'netflix'
-                      }));
-                      setModalNuevaManual(true);
-                    }}
-                    className="text-rose-400 hover:underline font-semibold flex items-center space-x-1"
-                  >
-                    <Edit3 className="w-3.5 h-3.5" />
-                    <span>Añadir manual / Otros</span>
-                  </button>
-                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setModalBusquedaOpen(false);
+                    setFormManual((prev) => ({
+                      ...prev,
+                      tipo: tipoBusquedaAPI === 'libro' ? 'libro' : 'pelicula',
+                      plataforma: tipoBusquedaAPI === 'libro' ? 'lo_tengo' : 'netflix'
+                    }));
+                    setModalNuevaManual(true);
+                  }}
+                  className="text-rose-400 hover:underline font-semibold flex items-center space-x-1"
+                >
+                  <Edit3 className="w-3.5 h-3.5" />
+                  <span>Añadir manual / Otros</span>
+                </button>
               </div>
 
               <div className="space-y-3 pt-2">
@@ -2257,28 +2267,6 @@ export default function App() {
                     </p>
                   </div>
 
-                  {/* ENLACES DIRECTOS PARA LIBROS (LECTURALIA Y CASA DEL LIBRO) */}
-                  {modalDetalle.tipo === 'libro' && (
-                    <div className="flex flex-wrap gap-2 pt-1">
-                      <a
-                        href={`https://www.lecturalia.com/buscar?q=${encodeURIComponent(modalDetalle.titulo)}`}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="text-[11px] font-bold px-3 py-1.5 rounded-xl bg-emerald-950/80 hover:bg-emerald-900 text-emerald-300 border border-emerald-600/40 transition"
-                      >
-                        📖 Ver ficha en Lecturalia ↗
-                      </a>
-                      <a
-                        href={`https://www.casadellibro.com/?q=${encodeURIComponent(modalDetalle.titulo)}`}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="text-[11px] font-bold px-3 py-1.5 rounded-xl bg-amber-950/80 hover:bg-amber-900 text-amber-300 border border-amber-600/40 transition"
-                      >
-                        🛒 Buscar en La Casa del Libro ↗
-                      </a>
-                    </div>
-                  )}
-
                   {/* CHAT DE OPINIONES DEL GRUPO CON CAJA DE ESCRITURA AMPLIA */}
                   <div className="bg-slate-950/80 border border-slate-800 rounded-2xl p-3.5 space-y-3">
                     <div className="flex items-center justify-between gap-2">
@@ -2397,7 +2385,7 @@ export default function App() {
                   </div>
                 </div>
 
-                {/* PIE DE FICHA: PUNTUAR (SOLO PELIS/SERIES/LIBROS), VOLVER Y ELIMINAR (SOLO ROSA) */}
+                {/* PIE DE FICHA */}
                 <div className="pt-3 border-t border-slate-800 flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-2">
                     {modalDetalle.tipo !== 'otro' && (
@@ -2519,7 +2507,7 @@ export default function App() {
             <div className="flex items-center justify-between border-b border-slate-800 pb-3">
               <div className="flex items-center space-x-2 text-rose-300">
                 <Share2 className="w-5 h-5" />
-                <h3 className="text-base font-bold text-white">¿Cómo usar la app con tus amigas?</h3>
+                <h3 className="text-base font-bold text-white">¿Cómo funciona Cultura compartida?</h3>
               </div>
               <button onClick={() => setModalAyuda(false)} className="text-slate-400 hover:text-white">
                 <X className="w-5 h-5" />
@@ -2528,28 +2516,26 @@ export default function App() {
 
             <div className="space-y-3 text-xs text-slate-300 leading-relaxed">
               <div className="p-3 bg-purple-950/40 rounded-2xl border border-purple-800/40 space-y-1">
-                <h4 className="font-bold text-purple-300 text-sm">1. Selección de Perfil</h4>
+                <h4 className="font-bold text-purple-300 text-sm">1. Películas, Series, Libros y Otros</h4>
                 <p>
-                  Elige tu nombre al entrar o en la barra superior antes de marcar películas/libros o
-                  escribir en el chat.
+                  Pulsa <strong>Nueva sugerencia</strong> para recomendar películas, series, libros (con
+                  portada y argumento en español) o planes culturales como exposiciones y conciertos.
                 </p>
               </div>
 
               <div className="p-3 bg-slate-800/80 rounded-2xl border border-slate-700 space-y-1">
-                <h4 className="font-bold text-rose-300 text-sm">2. Pelis, Series y Libros</h4>
+                <h4 className="font-bold text-rose-300 text-sm">2. Tu muro a tu medida</h4>
                 <p>
-                  En <strong>Añadir Título</strong> podéis buscar tanto películas y series como libros en
-                  español, e indicar si un libro ya lo tenéis (<em>Lo tengo</em>) o toca buscarlo (
-                  <em>Busquémoslo</em>).
+                  Si una sugerencia no te llama la atención, toca <strong>✕ No me interesa</strong> para
+                  ocultarla solo de tu muro (sin borrársela a tus amigas).
                 </p>
               </div>
 
               <div className="p-3 bg-slate-800/80 rounded-2xl border border-slate-700 space-y-1">
                 <h4 className="font-bold text-amber-300 text-sm">3. Chat en tiempo real</h4>
                 <p>
-                  Entra en cualquier ficha para comentar en el chat del grupo (puedes ampliarlo con el
-                  botón <strong>⤢ Ampliar chat</strong>) y pulsa <strong>← Volver al catálogo</strong>{' '}
-                  para regresar.
+                  Entra en cualquier tarjeta para leer el argumento completo y comentar en el chat del
+                  grupo.
                 </p>
               </div>
             </div>
