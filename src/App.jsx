@@ -99,7 +99,7 @@ const AMIGAS_DEFAULT = [
   { nombre: 'Elena', avatar: '🥑', color: 'bg-emerald-500' },
   { nombre: 'Luisa', avatar: '🍕', color: 'bg-cyan-500' },
   { nombre: 'Feli', avatar: '🦄', color: 'bg-fuchsia-500' },
-  { nombre: 'Her', avatar: '🐱', color: 'bg-pink-600' },
+  { nombre: 'Hermi', avatar: '🐱', color: 'bg-pink-600' },
   { nombre: 'Cris', avatar: '⭐', color: 'bg-purple-600' }
 ];
 
