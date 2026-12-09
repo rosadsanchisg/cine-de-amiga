@@ -235,6 +235,32 @@ export default function App() {
     return () => unsubscribe();
   }, [user]);
 
+  // 3. SINCRONIZACIÓN DEL CATÁLOGO (FIRESTORE)
+  useEffect(() => {
+    if (!user) return;
+
+    const itemsRef = collection(db, 'artifacts', appId, 'public', 'data', 'peliculas');
+
+    const unsubscribe = onSnapshot(
+      itemsRef,
+      (snapshot) => {
+        const docsData = [];
+        snapshot.forEach((docSnap) => {
+          docsData.push({ id: docSnap.id, ...docSnap.data() });
+        });
+
+        setCatalogo(docsData);
+        setLoading(false);
+      },
+      (error) => {
+        console.error("Error leyendo Firestore:", error);
+        setLoading(false);
+      }
+    );
+
+    return () => unsubscribe();
+  }, [user]);
+
   // CAMBIAR PERFIL DE AMIGA ACTIVA
   const seleccionarAmiga = (amiga) => {
     setAmigaActual(amiga);
@@ -280,6 +306,31 @@ export default function App() {
       setEditandoAmigaId(null);
     } catch (error) {
       console.error("Error guardando amiga:", error);
+    }
+  };
+
+  const prepararEdicionAmiga = (amiga) => {
+    setEditandoAmigaId(amiga.id);
+    setFormAmiga({
+      id: amiga.id,
+      nombre: amiga.nombre,
+      avatar: amiga.avatar || '🌸',
+      color: amiga.color || 'bg-pink-500'
+    });
+  };
+
+  const eliminarAmiga = async (amigaId) => {
+    if (!user) return;
+    try {
+      const docRef = doc(db, 'artifacts', appId, 'public', 'data', 'amigas', amigaId);
+      await deleteDoc(docRef);
+
+      if (editandoAmigaId === amigaId) {
+        setEditandoAmigaId(null);
+        setFormAmiga({ id: '', nombre: '', avatar: '🌸', color: 'bg-pink-500' });
+      }
+    } catch (error) {
+      console.error("Error eliminando amiga:", error);
     }
   };
 
