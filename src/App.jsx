@@ -29,7 +29,7 @@ import {
 // ==========================================
 // CONFIGURACIÓN DE FIREBASE Y GLOBALES
 // ==========================================
-// Si subes a GitHub / Vercel, rellena aquí tus datos de Firebase:
+// Si subes a GitHub / Vercel, rellena aquí tus 6 datos reales de Firebase:
 const MI_CONFIGURACION_FIREBASE = {
   apiKey: "AIzaSyATeOlfD-H1RD0WiOM71fFSd-S0X2XcOkc",
   authDomain: "cine-de-amigas.firebaseapp.com",
@@ -58,7 +58,8 @@ const CATALOGO_DEMO_INICIAL = [
     director: 'J.A. Bayona',
     plataforma: 'netflix',
     recomendadoPor: 'Rosa',
-    sinopsis: 'En 1972, un vuelo procedente de Uruguay se estrella en un glaciar en los Andes. Solo 29 de sus 45 pasajeros sobreviven al accidente y deberán recurrir a medidas extremas para mantenerse con vida.',
+    sinopsis:
+      'En 1972, un vuelo procedente de Uruguay se estrella en un glaciar en los Andes. Solo 29 de sus 45 pasajeros sobreviven al accidente y deberán recurrir a medidas extremas para mantenerse con vida.',
     poster: 'https://images.unsplash.com/photo-1519681393784-d120267933ba?w=500&q=80',
     vistasPorUsuario: { Rosa: true, Ester: true },
     ocultoPorUsuario: {},
@@ -75,7 +76,8 @@ const CATALOGO_DEMO_INICIAL = [
     director: 'Carlos Ruiz Zafón',
     plataforma: 'lo_tengo',
     recomendadoPor: 'Ester',
-    sinopsis: 'Un amanecer de 1945, un muchacho es conducido por su padre a un misterioso lugar oculto en el corazón de la ciudad vieja: El Cementerio de los Libros Olvidados.',
+    sinopsis:
+      'Un amanecer de 1945, un muchacho es conducido por su padre a un misterioso lugar oculto en el corazón de la ciudad vieja: El Cementerio de los Libros Olvidados.',
     poster: 'https://images.unsplash.com/photo-1544947950-fa07a98d237f?w=500&q=80',
     vistasPorUsuario: { Ester: true },
     ocultoPorUsuario: {},
@@ -167,20 +169,12 @@ const traducirAlEspanol = async (texto) => {
   }
 };
 
-// DETECTAR AUTOMÁTICAMENTE LA PLATAFORMA EN ESPAÑA (JUSTWATCH / STREAMING)
-const detectarPlataformaEspana = async (titulo, year = '', tipo = 'pelicula') => {
-  try {
-    const queryGraph = {
-      query: `query GetSuggestedTitles($country: Country!, $language: Language!, $first: Int!, $filter: TitleFilter) {
-        popularTitles(country: $country, first: $first, filter: $filter) {
-          edges {
 // DETECTAR AUTOMÁTICAMENTE LA PLATAFORMA EN ESPAÑA (SIN BLOQUEO CORS EN MÓVIL)
 const detectarPlataformaEspana = async (titulo, year = '', tipo = 'pelicula') => {
   const tituloLimpio = (titulo || '').trim();
   if (!tituloLimpio) return null;
 
   try {
-    // 1. Consulta en Wikidata (permite CORS desde móviles y tiene distribuidora/cadena original)
     const sparql = `
       SELECT ?serviceLabel WHERE {
         ?item rdfs:label ?label.
@@ -209,13 +203,22 @@ const detectarPlataformaEspana = async (titulo, year = '', tipo = 'pelicula') =>
         if (servicios.some((s) => s.includes('disney'))) return 'disney';
         if (servicios.some((s) => s.includes('hbo') || s.includes('max'))) return 'hbomax';
         if (servicios.some((s) => s.includes('movistar'))) return 'movistar';
-        if (servicios.some((s) => s.includes('rtve') || s.includes('televisión española') || s.includes('la 1') || s.includes('la 2'))) return 'rtve';
+        if (
+          servicios.some(
+            (s) =>
+              s.includes('rtve') ||
+              s.includes('televisión española') ||
+              s.includes('la 1') ||
+              s.includes('la 2')
+          )
+        ) {
+          return 'rtve';
+        }
         if (servicios.some((s) => s.includes('filmin'))) return 'filmin';
         if (servicios.some((s) => s.includes('apple'))) return 'appletv';
       }
     }
 
-    // 2. Respaldo con iTunes Search API en España (country=es, admite CORS en navegador móvil)
     const entity = tipo === 'serie' ? 'tvSeason' : 'movie';
     const resItunes = await fetch(
       `https://itunes.apple.com/search?term=${encodeURIComponent(tituloLimpio)}&country=es&entity=${entity}&limit=3`
@@ -238,7 +241,6 @@ const detectarPlataformaEspana = async (titulo, year = '', tipo = 'pelicula') =>
 };
 
 export default function App() {
-  // Referencia dinámica a Firebase SDK (para que funcione tanto aquí en vista previa como en Vercel)
   const fbRef = useRef(null);
 
   // Autenticación & Perfil activo
@@ -314,7 +316,7 @@ export default function App() {
 
   const esRosa = amigaActual?.nombre?.trim().toLowerCase() === 'rosa';
 
-  // DICTADO POR VOZ EN ESPAÑOL (WEB SPEECH API + AVISO SI ESTÁ EN NAVEGADOR RESTRINGIDO)
+  // DICTADO POR VOZ EN ESPAÑOL
   const iniciarDictadoVoz = (destino) => {
     setAvisoVoz('');
     const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
@@ -1203,7 +1205,7 @@ export default function App() {
   };
 
   // ==========================================
-  // PANTALLA DE PORTADA INICIAL (DETENIDA HASTA ELEGIR PERFIL)
+  // PANTALLA DE PORTADA INICIAL
   // ==========================================
   if (!amigaActual) {
     return (
@@ -1311,7 +1313,7 @@ export default function App() {
 
   return (
     <div className="min-h-screen bg-slate-950 text-slate-100 font-sans selection:bg-rose-500 selection:text-white pb-16">
-      {/* HEADER LIMPIO: TODAS VEN "NUEVA SUGERENCIA" CON PROTAGONISMO, SOLO ROSA VE "AMIGAS" */}
+      {/* HEADER LIMPIO */}
       <header className="relative bg-gradient-to-r from-rose-950 via-purple-950 to-slate-900 border-b border-rose-900/30 sticky top-0 z-30 backdrop-blur-md bg-opacity-95 shadow-xl">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-3.5">
           <div className="flex flex-wrap items-center justify-between gap-3">
@@ -1384,7 +1386,7 @@ export default function App() {
 
       {/* CONTENIDO PRINCIPAL */}
       <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-6 space-y-6">
-        {/* BARRA DE FILTROS: PRIMERO LOS 4 APARTADOS, LUEGO PLATAFORMAS SOLO EN PELIS/SERIES */}
+        {/* BARRA DE FILTROS */}
         <section className="bg-slate-900/90 border border-slate-800 rounded-3xl p-4 shadow-xl space-y-4">
           {/* Fila 1: LOS 4 APARTADOS PRINCIPALES PRIMERO */}
           <div className="flex items-center bg-slate-800/90 p-1.5 rounded-2xl border border-slate-700 w-full justify-start sm:justify-center overflow-x-auto gap-1.5">
@@ -1457,7 +1459,7 @@ export default function App() {
             </div>
           )}
 
-          {/* Fila 3: Estados personales (Pendientes, Vistas/Leídos, Grupo, No me interesa) */}
+          {/* Fila 3: Estados personales */}
           <div className="flex flex-col lg:flex-row gap-3 items-center justify-between pt-1 border-t border-slate-800/80">
             {filtroTipo !== 'otro' ? (
               <div className="flex flex-wrap items-center justify-center gap-1.5 w-full lg:w-auto">
@@ -2581,6 +2583,26 @@ export default function App() {
                               <span className="text-[10px] font-bold opacity-90">
                                 {msg.avatar || '🌸'} {msg.usuario}
                               </span>
+                              <div className="flex items-center gap-1.5">
+                                {msg.hora && <span className="text-[9px] opacity-70">{msg.hora}</span>}
+                                {esRosa && (
+                                  <button
+                                    type="button"
+                                    onClick={() => eliminarMensajeChat(msg.id, false)}
+                                    title="Borrar mensaje (Solo Rosa)"
+                                    className="opacity-70 hover:opacity-100 text-red-200"
+                                  >
+                                    <Trash2 className="w-3 h-3" />
+                                  </button>
+                                )}
+                              </div>
+                            </div>
+                            <p className="text-xs leading-relaxed whitespace-pre-line">{msg.comentario}</p>
+                          </div>
+                        );
+                      })}
+                    </div>
+
                     {/* CAJA DE TEXTO AMPLIA PARA ESCRIBIR O DICTAR COMENTARIOS */}
                     <form onSubmit={enviarMensajeChat} className="space-y-2 pt-1">
                       <textarea
