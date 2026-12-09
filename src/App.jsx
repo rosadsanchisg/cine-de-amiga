@@ -106,13 +106,14 @@ const CATALOGO_DEMO_INICIAL = [
 
 // PLATAFORMAS DE STREAMING (PELÍCULAS Y SERIES)
 const PLATAFORMAS = [
+  { id: 'sin_especificar', nombre: '¿Dónde ver? (Elegir)', color: 'bg-slate-700 text-slate-200 border-slate-500' },
   { id: 'netflix', nombre: 'Netflix', color: 'bg-red-600 text-white border-red-500' },
   { id: 'prime', nombre: 'Prime Video', color: 'bg-sky-600 text-white border-sky-400' },
   { id: 'disney', nombre: 'Disney+', color: 'bg-blue-700 text-white border-blue-400' },
   { id: 'hbomax', nombre: 'Max (HBO)', color: 'bg-purple-700 text-white border-purple-400' },
   { id: 'movistar', nombre: 'Movistar+', color: 'bg-cyan-600 text-white border-cyan-400' },
   { id: 'rtve', nombre: 'RTVE Play', color: 'bg-orange-600 text-white border-orange-400' },
-  { id: 'appletv', nombre: 'Apple TV+', color: 'bg-slate-700 text-slate-100 border-slate-500' },
+  { id: 'appletv', nombre: 'Apple TV+', color: 'bg-slate-800 text-slate-100 border-slate-500' },
   { id: 'filmin', nombre: 'Filmin', color: 'bg-emerald-600 text-white border-emerald-400' },
   { id: 'cine', nombre: 'Cine / Otro', color: 'bg-amber-600 text-white border-amber-400' }
 ];
@@ -156,9 +157,13 @@ const AMIGAS_DEFAULT = [
 const traducirAlEspanol = async (texto) => {
   if (!texto || texto === 'N/A' || texto.length < 3) return texto;
   try {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 3500);
     const res = await fetch(
-      `https://translate.googleapis.com/translate_a/single?client=gtx&sl=en&tl=es&dt=t&q=${encodeURIComponent(texto)}`
+      `https://translate.googleapis.com/translate_a/single?client=gtx&sl=en&tl=es&dt=t&q=${encodeURIComponent(texto)}`,
+      { signal: controller.signal }
     );
+    clearTimeout(timer);
     const data = await res.json();
     if (Array.isArray(data) && Array.isArray(data[0])) {
       return data[0].map((part) => part[0]).join('');
@@ -169,74 +174,17 @@ const traducirAlEspanol = async (texto) => {
   }
 };
 
-// DETECTAR AUTOMÁTICAMENTE LA PLATAFORMA EN ESPAÑA (SIN BLOQUEO CORS EN MÓVIL)
-const detectarPlataformaEspana = async (titulo, year = '', tipo = 'pelicula') => {
-  const tituloLimpio = (titulo || '').trim();
-  if (!tituloLimpio) return null;
-
+// FETCH CON TIMEOUT PARA QUE NUNCA SE QUEDE COLGADO BUSCANDO
+const fetchConTimeout = async (url, opciones = {}, ms = 4500) => {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), ms);
   try {
-    const sparql = `
-      SELECT ?serviceLabel WHERE {
-        ?item rdfs:label ?label.
-        FILTER(LANG(?label) = "es" || LANG(?label) = "en")
-        FILTER(CONTAINS(LCASE(STR(?label)), "${tituloLimpio.toLowerCase().replace(/"/g, '')}"))
-        { ?item wdt:P31/wdt:P279* wd:Q11424. } UNION { ?item wdt:P31/wdt:P279* wd:Q5398426. }
-        { ?item wdt:P449 ?service. } UNION { ?item wdt:P750 ?service. }
-        SERVICE wikibase:label { bd:serviceParam wikibase:language "es,en". }
-      } LIMIT 12
-    `;
-
-    const resWiki = await fetch(
-      `https://query.wikidata.org/sparql?format=json&query=${encodeURIComponent(sparql)}`,
-      { headers: { Accept: 'application/sparql-results+json' } }
-    );
-
-    if (resWiki.ok) {
-      const dataWiki = await resWiki.json();
-      const servicios = (dataWiki?.results?.bindings || []).map((b) =>
-        (b.serviceLabel?.value || '').toLowerCase()
-      );
-
-      if (servicios.length > 0) {
-        if (servicios.some((s) => s.includes('netflix'))) return 'netflix';
-        if (servicios.some((s) => s.includes('prime') || s.includes('amazon'))) return 'prime';
-        if (servicios.some((s) => s.includes('disney'))) return 'disney';
-        if (servicios.some((s) => s.includes('hbo') || s.includes('max'))) return 'hbomax';
-        if (servicios.some((s) => s.includes('movistar'))) return 'movistar';
-        if (
-          servicios.some(
-            (s) =>
-              s.includes('rtve') ||
-              s.includes('televisión española') ||
-              s.includes('la 1') ||
-              s.includes('la 2')
-          )
-        ) {
-          return 'rtve';
-        }
-        if (servicios.some((s) => s.includes('filmin'))) return 'filmin';
-        if (servicios.some((s) => s.includes('apple'))) return 'appletv';
-      }
-    }
-
-    const entity = tipo === 'serie' ? 'tvSeason' : 'movie';
-    const resItunes = await fetch(
-      `https://itunes.apple.com/search?term=${encodeURIComponent(tituloLimpio)}&country=es&entity=${entity}&limit=3`
-    );
-    if (resItunes.ok) {
-      const dataItunes = await resItunes.json();
-      if (dataItunes?.results?.length > 0) {
-        const info = JSON.stringify(dataItunes.results[0]).toLowerCase();
-        if (info.includes('rtve')) return 'rtve';
-        if (info.includes('movistar')) return 'movistar';
-        if (info.includes('filmin')) return 'filmin';
-        if (info.includes('apple tv+')) return 'appletv';
-      }
-    }
-
-    return null;
-  } catch (e) {
-    return null;
+    const res = await fetch(url, { ...opciones, signal: controller.signal });
+    clearTimeout(timer);
+    return res;
+  } catch (err) {
+    clearTimeout(timer);
+    throw err;
   }
 };
 
@@ -286,7 +234,7 @@ export default function App() {
     director: '',
     temporadas: 1,
     capitulosTotales: 10,
-    plataforma: 'netflix',
+    plataforma: 'sin_especificar',
     sinopsis: '',
     poster: ''
   });
@@ -676,6 +624,151 @@ export default function App() {
   };
 
   // BUSCADOR API EXTERNA (PELIS/SERIES O LIBROS EN ESPAÑOL)
+  const buscarSinopsisLibroCompleta = async (tituloLibro, autorLibro = '') => {
+    const variantesTitulo = Array.from(
+      new Set(
+        [
+          tituloLibro,
+          ...(tituloLibro.includes('/') ? tituloLibro.split('/').map((s) => s.trim()) : []),
+          tituloLibro.replace(/\([^)]*\)/g, '').trim()
+        ].filter((t) => t && t.length > 1)
+      )
+    );
+
+    const esTextoDeLibroValido = (texto, tituloArticulo = '') => {
+      if (!texto || texto.length < 45) return false;
+      const tLow = `${tituloArticulo} ${texto}`.toLowerCase();
+      const palabrasLibro = [
+        'novela',
+        'libro',
+        'obra',
+        'publicada',
+        'publicado',
+        'escrita',
+        'escrito',
+        'autor',
+        'trama',
+        'protagonista',
+        'novel',
+        'book',
+        'published',
+        'written by',
+        'story',
+        'solmssen'
+      ];
+      return palabrasLibro.some((p) => tLow.includes(p));
+    };
+
+    // 1. Intentar en Wikipedia en español verificando que sea realmente un libro/novela
+    for (const varTit of variantesTitulo) {
+      const consultasWikiEs = [
+        autorLibro && autorLibro !== 'Autor/a' && autorLibro !== 'Autor/a desconocido'
+          ? `"${varTit}" ${autorLibro}`
+          : `"${varTit}" novela`,
+        `"${varTit}" libro`
+      ];
+
+      for (const qWiki of consultasWikiEs) {
+        try {
+          const resSearchWiki = await fetchConTimeout(
+            `https://es.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(
+              qWiki
+            )}&format=json&origin=*`,
+            {},
+            3500
+          );
+          const dataSearchWiki = await resSearchWiki.json();
+          const hits = (dataSearchWiki?.query?.search || []).slice(0, 3);
+
+          for (const hit of hits) {
+            const resSummary = await fetchConTimeout(
+              `https://es.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(hit.title)}`,
+              {},
+              3500
+            );
+            if (!resSummary.ok) continue;
+            const dataSummary = await resSummary.json();
+            if (esTextoDeLibroValido(dataSummary?.extract, hit.title)) {
+              return dataSummary.extract;
+            }
+          }
+        } catch {}
+      }
+    }
+
+    // 2. Intentar en Wikipedia en inglés verificando que sea la novela/libro y traducir al español
+    for (const varTit of variantesTitulo) {
+      const consultasWikiEn = [
+        autorLibro && autorLibro !== 'Autor/a' && autorLibro !== 'Autor/a desconocido'
+          ? `"${varTit}" ${autorLibro}`
+          : `"${varTit}" novel`,
+        `"${varTit}" book`
+      ];
+
+      for (const qWikiEn of consultasWikiEn) {
+        try {
+          const resSearchEn = await fetchConTimeout(
+            `https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(
+              qWikiEn
+            )}&format=json&origin=*`,
+            {},
+            3500
+          );
+          const dataSearchEn = await resSearchEn.json();
+          const hitsEn = (dataSearchEn?.query?.search || []).slice(0, 3);
+
+          for (const hit of hitsEn) {
+            const resSummaryEn = await fetchConTimeout(
+              `https://en.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(hit.title)}`,
+              {},
+              3500
+            );
+            if (!resSummaryEn.ok) continue;
+            const dataSummaryEn = await resSummaryEn.json();
+            if (esTextoDeLibroValido(dataSummaryEn?.extract, hit.title)) {
+              return await traducirAlEspanol(dataSummaryEn.extract);
+            }
+          }
+        } catch {}
+      }
+    }
+
+    // 3. Intentar en Open Library comprobando coincidencia real de título
+    for (const varTit of variantesTitulo) {
+      try {
+        const qOL =
+          autorLibro && autorLibro !== 'Autor/a' && autorLibro !== 'Autor/a desconocido'
+            ? `${varTit} ${autorLibro}`
+            : varTit;
+        const resOL = await fetchConTimeout(
+          `https://openlibrary.org/search.json?q=${encodeURIComponent(qOL)}&limit=5`,
+          {},
+          3500
+        );
+        const dataOL = await resOL.json();
+        for (const docItem of dataOL?.docs || []) {
+          if (!docItem.key) continue;
+          const workRes = await fetchConTimeout(
+            `https://openlibrary.org${docItem.key}.json`,
+            {},
+            3500
+          );
+          if (!workRes.ok) continue;
+          const workData = await workRes.json();
+          const rawDesc =
+            typeof workData.description === 'string'
+              ? workData.description
+              : workData.description?.value || '';
+          if (rawDesc && rawDesc.trim().length > 25) {
+            return await traducirAlEspanol(rawDesc.trim());
+          }
+        }
+      } catch {}
+    }
+
+    return '';
+  };
+
   const ejecutarBusquedaTexto = async (textoConsulta) => {
     if (!textoConsulta.trim()) return;
 
@@ -683,37 +776,77 @@ export default function App() {
     try {
       if (tipoBusquedaAPI === 'libro') {
         let itemsGoogle = [];
-        const resLibrosEs = await fetch(
-          `https://www.googleapis.com/books/v1/volumes?q=${encodeURIComponent(textoConsulta)}&langRestrict=es&maxResults=8`
-        );
-        const dataLibrosEs = await resLibrosEs.json();
+        const consultaLimpia = textoConsulta.includes('/')
+          ? textoConsulta.split('/')[0].trim()
+          : textoConsulta.trim();
+
+        const resLibrosEs = await fetchConTimeout(
+          `https://www.googleapis.com/books/v1/volumes?q=${encodeURIComponent(consultaLimpia)}&langRestrict=es&maxResults=6`,
+          {},
+          4500
+        ).catch(() => null);
+        const dataLibrosEs = resLibrosEs && resLibrosEs.ok ? await resLibrosEs.json() : {};
         if (dataLibrosEs.items && dataLibrosEs.items.length > 0) {
           itemsGoogle = dataLibrosEs.items;
         } else {
-          const resLibrosGlobal = await fetch(
-            `https://www.googleapis.com/books/v1/volumes?q=${encodeURIComponent(textoConsulta)}&maxResults=8`
-          );
-          const dataLibrosGlobal = await resLibrosGlobal.json();
+          const resLibrosGlobal = await fetchConTimeout(
+            `https://www.googleapis.com/books/v1/volumes?q=${encodeURIComponent(consultaLimpia)}&maxResults=6`,
+            {},
+            4500
+          ).catch(() => null);
+          const dataLibrosGlobal = resLibrosGlobal && resLibrosGlobal.ok ? await resLibrosGlobal.json() : {};
           itemsGoogle = dataLibrosGlobal.items || [];
         }
 
         if (itemsGoogle.length > 0) {
           const librosFormateados = await Promise.all(
             itemsGoogle.map(async (vol) => {
-              const info = vol.volumeInfo || {};
+              let info = vol.volumeInfo || {};
+              const autorTexto = info.authors ? info.authors.join(', ') : '';
+
+              if (!info.description && vol.id) {
+                try {
+                  const resVolDetalle = await fetchConTimeout(
+                    `https://www.googleapis.com/books/v1/volumes/${encodeURIComponent(vol.id)}`,
+                    {},
+                    3500
+                  );
+                  if (resVolDetalle.ok) {
+                    const dataVolDetalle = await resVolDetalle.json();
+                    if (dataVolDetalle?.volumeInfo) {
+                      info = { ...info, ...dataVolDetalle.volumeInfo };
+                    }
+                  }
+                } catch {}
+              }
+
               const imagen =
                 info.imageLinks?.thumbnail?.replace('http://', 'https://').replace('&edge=curl', '') ||
                 info.imageLinks?.smallThumbnail?.replace('http://', 'https://') ||
                 'https://images.unsplash.com/photo-1544947950-fa07a98d237f?w=500&q=80';
-              const descripcionCruda = info.description
-                ? info.description.replace(/<[^>]+>/g, '').trim()
+
+              const snippetLimpio = vol.searchInfo?.textSnippet
+                ? vol.searchInfo.textSnippet.replace(/<[^>]+>/g, '').trim()
                 : '';
 
-              const sinopsisTraducida = descripcionCruda
-                ? info.language && info.language !== 'es'
-                  ? await traducirAlEspanol(descripcionCruda)
-                  : descripcionCruda
-                : 'Sin argumento disponible.';
+              let descripcionCruda = info.description
+                ? info.description.replace(/<[^>]+>/g, '').trim()
+                : snippetLimpio;
+
+              let sinopsisTraducida = '';
+              if (descripcionCruda && descripcionCruda.length > 20) {
+                sinopsisTraducida =
+                  info.language && info.language !== 'es'
+                    ? await traducirAlEspanol(descripcionCruda)
+                    : descripcionCruda;
+              }
+
+              if (!sinopsisTraducida || sinopsisTraducida.length < 25) {
+                sinopsisTraducida = await buscarSinopsisLibroCompleta(
+                  info.title || textoConsulta,
+                  autorTexto
+                );
+              }
 
               const generoCrudo = info.categories ? info.categories.join(' / ') : 'Novela / Lectura';
               const generoTraducido =
@@ -726,29 +859,36 @@ export default function App() {
                 tipo: 'libro',
                 year: info.publishedDate ? info.publishedDate.slice(0, 4) : '',
                 genero: generoTraducido || generoCrudo,
-                director: info.authors ? info.authors.join(', ') : 'Autor/a desconocido',
+                director: autorTexto || 'Autor/a desconocido',
                 temporadas: 0,
                 capitulosTotales: info.pageCount || 0,
                 plataforma: 'lo_tengo',
-                sinopsis: sinopsisTraducida,
+                sinopsis: sinopsisTraducida || 'Sin argumento disponible.',
                 poster: imagen
               };
             })
           );
           setResultadosAPI(librosFormateados);
         } else {
-          const resOpenLib = await fetch(
-            `https://openlibrary.org/search.json?q=${encodeURIComponent(textoConsulta)}&limit=6`
-          );
-          const dataOpenLib = await resOpenLib.json();
+          const resOpenLib = await fetchConTimeout(
+            `https://openlibrary.org/search.json?q=${encodeURIComponent(consultaLimpia)}&limit=5`,
+            {},
+            4500
+          ).catch(() => null);
+          const dataOpenLib = resOpenLib && resOpenLib.ok ? await resOpenLib.json() : {};
 
           if (dataOpenLib.docs && dataOpenLib.docs.length > 0) {
             const librosOpen = await Promise.all(
               dataOpenLib.docs.map(async (docItem) => {
+                const autorOL = docItem.author_name ? docItem.author_name.join(', ') : '';
                 let sinopsisOL = '';
                 if (docItem.key) {
                   try {
-                    const workRes = await fetch(`https://openlibrary.org${docItem.key}.json`);
+                    const workRes = await fetchConTimeout(
+                      `https://openlibrary.org${docItem.key}.json`,
+                      {},
+                      3500
+                    );
                     const workData = await workRes.json();
                     const rawDesc =
                       typeof workData.description === 'string'
@@ -760,16 +900,23 @@ export default function App() {
                   } catch (e) {}
                 }
 
+                if (!sinopsisOL || sinopsisOL.length < 25) {
+                  sinopsisOL = await buscarSinopsisLibroCompleta(
+                    docItem.title || textoConsulta,
+                    autorOL
+                  );
+                }
+
                 return {
                   titulo: docItem.title || textoConsulta,
                   tipo: 'libro',
                   year: docItem.first_publish_year ? docItem.first_publish_year.toString() : '',
                   genero: 'Lectura',
-                  director: docItem.author_name ? docItem.author_name.join(', ') : 'Autor/a desconocido',
+                  director: autorOL || 'Autor/a desconocido',
                   temporadas: 0,
                   capitulosTotales: docItem.number_of_pages_median || 0,
                   plataforma: 'lo_tengo',
-                  sinopsis: sinopsisOL || `Libro "${docItem.title}" añadido al grupo.`,
+                  sinopsis: sinopsisOL || 'Sin argumento disponible.',
                   poster: docItem.cover_i
                     ? `https://covers.openlibrary.org/b/id/${docItem.cover_i}-L.jpg`
                     : 'https://images.unsplash.com/photo-1544947950-fa07a98d237f?w=500&q=80'
@@ -778,6 +925,7 @@ export default function App() {
             );
             setResultadosAPI(librosOpen);
           } else {
+            const sinopsisRescate = await buscarSinopsisLibroCompleta(textoConsulta, '');
             setResultadosAPI([
               {
                 titulo: textoConsulta,
@@ -788,71 +936,204 @@ export default function App() {
                 temporadas: 0,
                 capitulosTotales: 0,
                 plataforma: 'lo_tengo',
-                sinopsis: `Añadir el libro "${textoConsulta}" a la biblioteca del grupo.`,
+                sinopsis: sinopsisRescate || 'Sin argumento disponible.',
                 poster: 'https://images.unsplash.com/photo-1544947950-fa07a98d237f?w=500&q=80'
               }
             ]);
           }
         }
       } else {
-        const response = await fetch(`https://www.omdbapi.com/?apikey=trilogy&s=${encodeURIComponent(textoConsulta)}`);
-        const data = await response.json();
+        // BÚSQUEDA DE PELÍCULAS Y SERIES (CON RESPALDO EN ESPAÑOL Y SIN CUELGUES)
+        let resultadosFinales = [];
 
-        if (data.Response === 'True') {
-          const formateados = await Promise.all(
-            data.Search.slice(0, 6).map(async (item) => {
+        // 1. Consulta rápida en iTunes España (funciona genial para títulos en español)
+        try {
+          const [resMoviesEs, resSeriesEs] = await Promise.all([
+            fetchConTimeout(
+              `https://itunes.apple.com/search?term=${encodeURIComponent(textoConsulta)}&country=es&entity=movie&limit=4`,
+              {},
+              4000
+            ).catch(() => null),
+            fetchConTimeout(
+              `https://itunes.apple.com/search?term=${encodeURIComponent(textoConsulta)}&country=es&entity=tvSeason&limit=4`,
+              {},
+              4000
+            ).catch(() => null)
+          ]);
+
+          const dataMovies = resMoviesEs && resMoviesEs.ok ? await resMoviesEs.json() : { results: [] };
+          const dataSeries = resSeriesEs && resSeriesEs.ok ? await resSeriesEs.json() : { results: [] };
+
+          const itemsEs = [
+            ...(dataMovies.results || []).map((m) => ({
+              titulo: m.trackName || textoConsulta,
+              tipo: 'pelicula',
+              year: m.releaseDate ? m.releaseDate.slice(0, 4) : '',
+              genero: m.primaryGenreName || 'Cine',
+              director: m.artistName || 'Director/a',
+              temporadas: 0,
+              capitulosTotales: 0,
+              plataforma: 'sin_especificar',
+              sinopsis: m.longDescription || m.shortDescription || '',
+              poster: m.artworkUrl100
+                ? m.artworkUrl100.replace('100x100bb', '600x600bb')
+                : 'https://images.unsplash.com/photo-1489599849927-2ee91cede3ba?w=500&q=80'
+            })),
+            ...(dataSeries.results || []).map((s) => ({
+              titulo: s.collectionName || s.artistName || textoConsulta,
+              tipo: 'serie',
+              year: s.releaseDate ? s.releaseDate.slice(0, 4) : '',
+              genero: s.primaryGenreName || 'Serie',
+              director: s.artistName || 'Creador/a',
+              temporadas: 1,
+              capitulosTotales: s.trackCount || 10,
+              plataforma: 'sin_especificar',
+              sinopsis: s.longDescription || s.shortDescription || '',
+              poster: s.artworkUrl100
+                ? s.artworkUrl100.replace('100x100bb', '600x600bb')
+                : 'https://images.unsplash.com/photo-1489599849927-2ee91cede3ba?w=500&q=80'
+            }))
+          ];
+
+          resultadosFinales = itemsEs.slice(0, 5);
+        } catch (e) {}
+
+        // 2. Si faltan resultados, completamos con OMDb (con timeout estricto de 4s y traducción de sinopsis)
+        if (resultadosFinales.length < 3) {
+          try {
+            const response = await fetchConTimeout(
+              `https://www.omdbapi.com/?apikey=trilogy&s=${encodeURIComponent(textoConsulta)}`,
+              {},
+              4000
+            );
+            const data = await response.json();
+
+            if (data.Response === 'True' && Array.isArray(data.Search)) {
+              const formateadosOmdb = await Promise.all(
+                data.Search.slice(0, 3).map(async (item) => {
+                  try {
+                    const resDetalle = await fetchConTimeout(
+                      `https://www.omdbapi.com/?apikey=trilogy&i=${item.imdbID}&plot=full`,
+                      {},
+                      3500
+                    );
+                    const detalle = await resDetalle.json();
+                    const esSerie = detalle.Type === 'series';
+                    const sinopsisEsp =
+                      detalle.Plot && detalle.Plot !== 'N/A'
+                        ? await traducirAlEspanol(detalle.Plot)
+                        : '';
+
+                    return {
+                      titulo: detalle.Title || item.Title,
+                      tipo: esSerie ? 'serie' : 'pelicula',
+                      year: detalle.Year || item.Year,
+                      genero: detalle.Genre && detalle.Genre !== 'N/A' ? detalle.Genre : 'Drama / Comedia',
+                      director: detalle.Director && detalle.Director !== 'N/A' ? detalle.Director : 'Desconocido',
+                      temporadas: esSerie ? parseInt(detalle.totalSeasons) || 1 : 0,
+                      capitulosTotales: esSerie ? (parseInt(detalle.totalSeasons) || 1) * 10 : 0,
+                      plataforma: 'sin_especificar',
+                      sinopsis: sinopsisEsp,
+                      poster:
+                        detalle.Poster && detalle.Poster !== 'N/A' && detalle.Poster.startsWith('http')
+                          ? detalle.Poster
+                          : 'https://images.unsplash.com/photo-1489599849927-2ee91cede3ba?w=500&q=80'
+                    };
+                  } catch {
+                    return null;
+                  }
+                })
+              );
+
+              const validosOmdb = formateadosOmdb.filter(Boolean);
+              resultadosFinales = [...resultadosFinales, ...validosOmdb].slice(0, 5);
+            }
+          } catch (e) {}
+        }
+
+        // 3. Si sigue sin resultados o falta sinopsis en español, buscamos en Wikipedia en español
+        if (resultadosFinales.length === 0) {
+          try {
+            const resWikiPelis = await fetchConTimeout(
+              `https://es.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(
+                `${textoConsulta} película serie`
+              )}&format=json&origin=*`,
+              {},
+              4000
+            );
+            const dataWikiPelis = await resWikiPelis.json();
+            const hitsWiki = (dataWikiPelis?.query?.search || []).slice(0, 3);
+
+            const desdeWiki = await Promise.all(
+              hitsWiki.map(async (hit) => {
+                try {
+                  const resSum = await fetchConTimeout(
+                    `https://es.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(hit.title)}`,
+                    {},
+                    3500
+                  );
+                  const sum = await resSum.json();
+                  const textoExtract = sum?.extract || '';
+                  const esSerieWiki =
+                    textoExtract.toLowerCase().includes('serie de televisión') ||
+                    textoExtract.toLowerCase().includes('miniserie');
+                  const yearMatch = textoExtract.match(/\b(19\d{2}|20\d{2})\b/);
+
+                  return {
+                    titulo: sum?.title || hit.title,
+                    tipo: esSerieWiki ? 'serie' : 'pelicula',
+                    year: yearMatch ? yearMatch[0] : '',
+                    genero: esSerieWiki ? 'Serie de TV' : 'Cine Español / Internacional',
+                    director: 'Ver ficha',
+                    temporadas: esSerieWiki ? 1 : 0,
+                    capitulosTotales: esSerieWiki ? 10 : 0,
+                    plataforma: 'sin_especificar',
+                    sinopsis: textoExtract || `Ficha de "${hit.title}".`,
+                    poster:
+                      sum?.thumbnail?.source ||
+                      'https://images.unsplash.com/photo-1517604931442-7e0c8ed2963c?w=500&q=80'
+                  };
+                } catch {
+                  return null;
+                }
+              })
+            );
+
+            resultadosFinales = desdeWiki.filter(Boolean);
+          } catch (e) {}
+        }
+
+        // 4. Si algún resultado encontrado no trae sinopsis, se la rescatamos de Wikipedia en español
+        if (resultadosFinales.length > 0) {
+          const conSinopsisCompleta = await Promise.all(
+            resultadosFinales.map(async (resItem) => {
+              if (resItem.sinopsis && resItem.sinopsis.trim().length > 15) return resItem;
               try {
-                const resDetalle = await fetch(`https://www.omdbapi.com/?apikey=trilogy&i=${item.imdbID}`);
-                const detalle = await resDetalle.json();
-                const esSerie = detalle.Type === 'series';
-                const tipoDetectado = esSerie ? 'serie' : 'pelicula';
-
-                const sinopsisOriginal = detalle.Plot !== 'N/A' ? detalle.Plot : 'Sin descripción disponible.';
-                const generoOriginal = detalle.Genre !== 'N/A' ? detalle.Genre : 'Drama / Comedia';
-
-                const [sinopsisEs, generoEs, platDetectada] = await Promise.all([
-                  traducirAlEspanol(sinopsisOriginal),
-                  traducirAlEspanol(generoOriginal),
-                  detectarPlataformaEspana(detalle.Title || item.Title, detalle.Year || item.Year, tipoDetectado)
-                ]);
-
-                return {
-                  titulo: detalle.Title || item.Title,
-                  tipo: tipoDetectado,
-                  year: detalle.Year || item.Year,
-                  genero: generoEs || generoOriginal,
-                  director: detalle.Director !== 'N/A' ? detalle.Director : 'Desconocido',
-                  temporadas: esSerie ? parseInt(detalle.totalSeasons) || 1 : 0,
-                  capitulosTotales: esSerie ? (parseInt(detalle.totalSeasons) || 1) * 10 : 0,
-                  plataforma: platDetectada || 'netflix',
-                  plataformaDetectadaAuto: Boolean(platDetectada),
-                  sinopsis: sinopsisEs || sinopsisOriginal,
-                  poster:
-                    detalle.Poster !== 'N/A' && detalle.Poster.startsWith('http')
-                      ? detalle.Poster
-                      : 'https://images.unsplash.com/photo-1489599849927-2ee91cede3ba?w=500&q=80'
-                };
-              } catch (err) {
-                return {
-                  titulo: item.Title,
-                  tipo: item.Type === 'series' ? 'serie' : 'pelicula',
-                  year: item.Year,
-                  genero: 'General',
-                  director: 'Desconocido',
-                  temporadas: item.Type === 'series' ? 1 : 0,
-                  capitulosTotales: item.Type === 'series' ? 10 : 0,
-                  plataforma: 'netflix',
-                  plataformaDetectadaAuto: false,
-                  sinopsis: 'Añadido desde la búsqueda.',
-                  poster:
-                    item.Poster !== 'N/A' && item.Poster.startsWith('http')
-                      ? item.Poster
-                      : 'https://images.unsplash.com/photo-1489599849927-2ee91cede3ba?w=500&q=80'
-                };
-              }
+                const resW = await fetchConTimeout(
+                  `https://es.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(
+                    `${resItem.titulo} ${resItem.tipo === 'serie' ? 'serie' : 'película'}`
+                  )}&format=json&origin=*`,
+                  {},
+                  3000
+                );
+                const dataW = await resW.json();
+                const hit = dataW?.query?.search?.[0];
+                if (hit?.title) {
+                  const resSum = await fetchConTimeout(
+                    `https://es.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(hit.title)}`,
+                    {},
+                    3000
+                  );
+                  const sum = await resSum.json();
+                  if (sum?.extract) {
+                    return { ...resItem, sinopsis: sum.extract };
+                  }
+                }
+              } catch {}
+              return { ...resItem, sinopsis: resItem.sinopsis || 'Sin sinopsis disponible.' };
             })
           );
-          setResultadosAPI(formateados);
+          setResultadosAPI(conSinopsisCompleta);
         } else {
           setResultadosAPI([
             {
@@ -863,7 +1144,7 @@ export default function App() {
               director: 'Creador',
               temporadas: 0,
               capitulosTotales: 0,
-              plataforma: 'netflix',
+              plataforma: 'sin_especificar',
               sinopsis: `Añadir "${textoConsulta}" a la lista compartida.`,
               poster: 'https://images.unsplash.com/photo-1517604931442-7e0c8ed2963c?w=500&q=80'
             }
@@ -987,25 +1268,56 @@ export default function App() {
     }
   };
 
-  // ACTUALIZAR PLATAFORMA / DISPONIBILIDAD
-  const cambiarPlataformaDB = async (itemId, nuevaPlataforma) => {
-    if (esModoDemoLocal || !fbRef.current) {
-      setCatalogo((prev) => prev.map((it) => (it.id === itemId ? { ...it, plataforma: nuevaPlataforma } : it)));
-      if (modalDetalle?.id === itemId) {
-        setModalDetalle((prev) => (prev ? { ...prev, plataforma: nuevaPlataforma } : null));
-      }
-      return;
-    }
-    if (!user) return;
-    const { db, fs } = fbRef.current;
+  // RESCATAR O EDITAR ARGUMENTO DE UN LIBRO YA GUARDADO
+  const [buscandoArgumentoDetalle, setBuscandoArgumentoDetalle] = useState(false);
+  const [editandoSinopsisDetalle, setEditandoSinopsisDetalle] = useState(false);
+  const [textoSinopsisEditada, setTextoSinopsisEditada] = useState('');
+
+  const guardarSinopsisEditadaEnFicha = async (item) => {
+    if (!item) return;
+    const nuevaSinopsis = textoSinopsisEditada.trim() || 'Sin argumento disponible.';
     try {
-      const docRef = fs.doc(db, 'artifacts', appId, 'public', 'data', 'peliculas', itemId);
-      await fs.updateDoc(docRef, { plataforma: nuevaPlataforma });
-      if (modalDetalle?.id === itemId) {
-        setModalDetalle((prev) => (prev ? { ...prev, plataforma: nuevaPlataforma } : null));
+      if (esModoDemoLocal || !fbRef.current) {
+        setCatalogo((prev) =>
+          prev.map((it) => (it.id === item.id ? { ...it, sinopsis: nuevaSinopsis } : it))
+        );
+        setModalDetalle((prev) => (prev ? { ...prev, sinopsis: nuevaSinopsis } : null));
+      } else if (user) {
+        const { db, fs } = fbRef.current;
+        const docRef = fs.doc(db, 'artifacts', appId, 'public', 'data', 'peliculas', item.id);
+        await fs.updateDoc(docRef, { sinopsis: nuevaSinopsis });
+        setModalDetalle((prev) => (prev ? { ...prev, sinopsis: nuevaSinopsis } : null));
       }
-    } catch (error) {
-      console.error('Error cambiando plataforma:', error);
+      setEditandoSinopsisDetalle(false);
+    } catch (e) {
+      console.error('Error guardando sinopsis editada:', e);
+    }
+  };
+
+  const completarArgumentoEnFicha = async (item) => {
+    if (!item || buscandoArgumentoDetalle) return;
+    setBuscandoArgumentoDetalle(true);
+    try {
+      const nuevoArgumento = await buscarSinopsisLibroCompleta(item.titulo, item.director || '');
+      const textoFinal =
+        nuevoArgumento ||
+        'No se encontró el argumento automático para este libro. Pulsa "Editar" para escribirlo o pegarlo.';
+
+      if (esModoDemoLocal || !fbRef.current) {
+        setCatalogo((prev) =>
+          prev.map((it) => (it.id === item.id ? { ...it, sinopsis: textoFinal } : it))
+        );
+        setModalDetalle((prev) => (prev ? { ...prev, sinopsis: textoFinal } : null));
+      } else if (user) {
+        const { db, fs } = fbRef.current;
+        const docRef = fs.doc(db, 'artifacts', appId, 'public', 'data', 'peliculas', item.id);
+        await fs.updateDoc(docRef, { sinopsis: textoFinal });
+        setModalDetalle((prev) => (prev ? { ...prev, sinopsis: textoFinal } : null));
+      }
+    } catch (e) {
+      console.error('Error completando argumento:', e);
+    } finally {
+      setBuscandoArgumentoDetalle(false);
     }
   };
 
@@ -1423,39 +1735,30 @@ export default function App() {
             })}
           </div>
 
-          {/* Fila 2: Plataformas (SOLO cuando entramos en Películas o Series) */}
+          {/* Fila 2: Desplegable "¿Dónde ver?" (SOLO cuando entramos en Películas o Series) */}
           {(filtroTipo === 'pelicula' || filtroTipo === 'serie') && (
-            <div className="space-y-1.5 pt-1 border-t border-slate-800/80">
-              <label className="text-[11px] font-bold text-slate-400 uppercase tracking-wider flex items-center gap-1.5">
-                <Tv2 className="w-3.5 h-3.5 text-purple-400" />
-                Filtrar por Plataforma:
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-800/80">
+              <label
+                htmlFor="selector-donde-ver"
+                className="text-xs font-bold text-purple-300 flex items-center gap-1.5"
+              >
+                <Tv2 className="w-4 h-4 text-purple-400" />
+                <span>¿Dónde ver?</span>
               </label>
 
-              <div className="flex items-center gap-1.5 overflow-x-auto pb-1 scrollbar-thin">
-                <button
-                  onClick={() => setFiltroPlataforma('todas')}
-                  className={`px-3 py-1.5 rounded-xl text-xs font-semibold shrink-0 transition ${
-                    filtroPlataforma === 'todas'
-                      ? 'bg-rose-500 text-white shadow-md'
-                      : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
-                  }`}
-                >
-                  Todas
-                </button>
+              <select
+                id="selector-donde-ver"
+                value={filtroPlataforma}
+                onChange={(e) => setFiltroPlataforma(e.target.value)}
+                className="flex-1 sm:flex-initial sm:min-w-[230px] bg-slate-800 text-white text-xs font-bold rounded-xl px-3.5 py-2 border border-purple-500/40 focus:outline-none focus:border-rose-500 shadow-sm"
+              >
+                <option value="todas">📺 Todas las plataformas</option>
                 {PLATAFORMAS.map((plat) => (
-                  <button
-                    key={plat.id}
-                    onClick={() => setFiltroPlataforma(plat.id)}
-                    className={`px-3 py-1.5 rounded-xl text-xs font-semibold shrink-0 border transition ${
-                      filtroPlataforma === plat.id
-                        ? `${plat.color} ring-2 ring-white/50 scale-105 shadow-lg`
-                        : 'bg-slate-800/80 text-slate-400 border-slate-700 hover:text-slate-200'
-                    }`}
-                  >
-                    {plat.nombre}
-                  </button>
+                  <option key={plat.id} value={plat.id}>
+                    {plat.id === 'sin_especificar' ? '❓ Sin indicar aún' : plat.nombre}
+                  </option>
                 ))}
-              </div>
+              </select>
             </div>
           )}
 
@@ -1620,6 +1923,7 @@ export default function App() {
                   key={item.id}
                   onClick={() => {
                     setChatExpandido(false);
+                    setEditandoSinopsisDetalle(false);
                     setModalDetalle(item);
                   }}
                   className="group relative bg-slate-900 rounded-2xl overflow-hidden border border-slate-800 hover:border-rose-500/50 transition-all duration-300 hover:shadow-xl hover:shadow-rose-500/10 cursor-pointer flex flex-col justify-between"
@@ -1641,13 +1945,13 @@ export default function App() {
                       <span className="absolute top-2 left-2 text-[10px] font-bold px-2.5 py-0.5 rounded-md backdrop-blur-md border shadow-md bg-fuchsia-700/90 text-white border-fuchsia-400">
                         ✨ Cultura / Plan
                       </span>
-                    ) : (
+                    ) : item.plataforma && item.plataforma !== 'sin_especificar' ? (
                       <span
                         className={`absolute top-2 left-2 text-[10px] font-bold px-2 py-0.5 rounded-md backdrop-blur-md border shadow-md ${platInfo.color}`}
                       >
                         {platInfo.nombre}
                       </span>
-                    )}
+                    ) : null}
 
                     <div className="absolute bottom-0 inset-x-0 bg-gradient-to-t from-slate-950 via-slate-950/70 to-transparent p-2.5 pt-8 flex items-end justify-between">
                       {esOtro ? (
@@ -2087,37 +2391,37 @@ export default function App() {
                         <p className="text-[11px] text-slate-400 truncate">
                           {item.tipo === 'libro' ? item.director : item.genero}
                         </p>
+                        {item.sinopsis &&
+                          item.sinopsis !== 'Sin argumento disponible.' &&
+                          item.sinopsis !== 'Sin sinopsis disponible.' && (
+                            <p className="text-[10px] text-slate-300/80 line-clamp-2 mt-0.5 leading-snug">
+                              {item.sinopsis}
+                            </p>
+                          )}
                       </div>
                     </div>
 
-                    <div className="flex items-center space-x-2 w-full sm:w-auto justify-end">
-                      <div className="flex flex-col items-end">
-                        {item.plataformaDetectadaAuto && item.tipo !== 'libro' && (
-                          <span className="text-[9px] text-emerald-400 font-semibold mb-0.5">
-                            ✨ Detectada en España
-                          </span>
-                        )}
-                        <select
-                          value={item.plataforma}
-                          onChange={(e) => {
-                            const nuevaPlat = e.target.value;
-                            setResultadosAPI((prev) =>
-                              prev.map((it, i) =>
-                                i === idx ? { ...it, plataforma: nuevaPlat, plataformaDetectadaAuto: false } : it
-                              )
-                            );
-                          }}
-                          className="bg-slate-900 text-slate-200 text-xs rounded-xl px-2.5 py-1.5 border border-slate-700"
-                        >
-                          {(item.tipo === 'libro' ? PLATAFORMAS_LIBROS : PLATAFORMAS).map((p) => (
-                            <option key={p.id} value={p.id}>
-                              {p.nombre}
-                            </option>
-                          ))}
-                        </select>
-                      </div>
+                    <div className="flex items-center space-x-2 w-full sm:w-auto justify-end shrink-0">
+                      <select
+                        aria-label="¿Dónde ver?"
+                        value={item.plataforma}
+                        onChange={(e) => {
+                          const nuevaPlat = e.target.value;
+                          setResultadosAPI((prev) =>
+                            prev.map((it, i) => (i === idx ? { ...it, plataforma: nuevaPlat } : it))
+                          );
+                        }}
+                        className="bg-slate-900 text-slate-200 text-xs font-semibold rounded-xl px-2.5 py-1.5 border border-slate-700 focus:outline-none focus:border-purple-500"
+                      >
+                        {(item.tipo === 'libro' ? PLATAFORMAS_LIBROS : PLATAFORMAS).map((p) => (
+                          <option key={p.id} value={p.id}>
+                            {p.nombre}
+                          </option>
+                        ))}
+                      </select>
 
                       <button
+                        type="button"
                         onClick={() => agregarItemDB(item)}
                         className="bg-purple-600 hover:bg-purple-500 text-white text-xs px-3.5 py-1.5 rounded-xl font-medium transition shrink-0 flex items-center space-x-1"
                       >
@@ -2133,16 +2437,12 @@ export default function App() {
         </div>
       )}
 
-      {/* FORMULARIO MANUAL */}
+      {/* FORMULARIO MANUAL / OTROS PLANES */}
       {modalNuevaManual && (
         <div className="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-4">
           <div className="bg-slate-900 border border-slate-800 rounded-3xl w-full max-w-lg overflow-hidden shadow-2xl max-h-[90vh] overflow-y-auto">
             <div className="p-4 border-b border-slate-800 flex items-center justify-between">
-              <h3 className="text-base font-bold text-white">
-                {formManual.tipo === 'otro'
-                  ? 'Proponer Exposición, Concierto u Otro Plan'
-                  : 'Añadir Título Manualmente'}
-              </h3>
+              <h3 className="text-base font-bold text-white">Añadir Sugerencia Manualmente</h3>
               <button onClick={() => setModalNuevaManual(false)} className="text-slate-400 hover:text-white">
                 <X className="w-5 h-5" />
               </button>
@@ -2169,102 +2469,44 @@ export default function App() {
               <div>
                 <label className="text-xs text-slate-400 block mb-1">Apartado *</label>
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setFormManual({ ...formManual, tipo: 'pelicula', plataforma: 'netflix' })
-                    }
-                    className={`py-2 px-2 rounded-xl text-xs font-bold flex items-center justify-center space-x-1.5 border ${
-                      formManual.tipo === 'pelicula'
-                        ? 'bg-rose-600 border-rose-500 text-white'
-                        : 'bg-slate-800 border-slate-700 text-slate-400'
-                    }`}
-                  >
-                    <Film className="w-3.5 h-3.5" />
-                    <span>Película</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setFormManual({ ...formManual, tipo: 'serie', plataforma: 'netflix' })
-                    }
-                    className={`py-2 px-2 rounded-xl text-xs font-bold flex items-center justify-center space-x-1.5 border ${
-                      formManual.tipo === 'serie'
-                        ? 'bg-purple-600 border-purple-500 text-white'
-                        : 'bg-slate-800 border-slate-700 text-slate-400'
-                    }`}
-                  >
-                    <Tv className="w-3.5 h-3.5" />
-                    <span>Serie</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setFormManual({ ...formManual, tipo: 'libro', plataforma: 'lo_tengo' })
-                    }
-                    className={`py-2 px-2 rounded-xl text-xs font-bold flex items-center justify-center space-x-1.5 border ${
-                      formManual.tipo === 'libro'
-                        ? 'bg-emerald-600 border-emerald-500 text-white'
-                        : 'bg-slate-800 border-slate-700 text-slate-400'
-                    }`}
-                  >
-                    <BookOpen className="w-3.5 h-3.5" />
-                    <span>Libro</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setFormManual({
-                        ...formManual,
-                        tipo: 'otro',
-                        genero: 'Exposición / Concierto'
-                      })
-                    }
-                    className={`py-2 px-2 rounded-xl text-xs font-bold flex items-center justify-center space-x-1.5 border ${
-                      formManual.tipo === 'otro'
-                        ? 'bg-fuchsia-600 border-fuchsia-500 text-white'
-                        : 'bg-slate-800 border-slate-700 text-slate-400'
-                    }`}
-                  >
-                    <Sparkles className="w-3.5 h-3.5" />
-                    <span>Otros</span>
-                  </button>
+                  {[
+                    { id: 'pelicula', label: '🎬 Peli' },
+                    { id: 'serie', label: '📺 Serie' },
+                    { id: 'libro', label: '📚 Libro' },
+                    { id: 'otro', label: '✨ Otros' }
+                  ].map((op) => (
+                    <button
+                      key={op.id}
+                      type="button"
+                      onClick={() =>
+                        setFormManual({
+                          ...formManual,
+                          tipo: op.id,
+                          plataforma: op.id === 'libro' ? 'lo_tengo' : 'sin_especificar'
+                        })
+                      }
+                      className={`py-2 px-2 rounded-xl text-xs font-bold border ${
+                        formManual.tipo === op.id
+                          ? 'bg-rose-600 border-rose-500 text-white'
+                          : 'bg-slate-800 border-slate-700 text-slate-400'
+                      }`}
+                    >
+                      {op.label}
+                    </button>
+                  ))}
                 </div>
               </div>
 
               <div>
-                <label className="text-xs text-slate-400 block mb-1">
-                  {formManual.tipo === 'otro' ? 'Nombre de la exposición, concierto o plan *' : 'Título *'}
-                </label>
+                <label className="text-xs text-slate-400 block mb-1">Título *</label>
                 <input
                   type="text"
                   required
-                  placeholder={
-                    formManual.tipo === 'otro'
-                      ? 'Ej. Exposición Sorolla en Valencia / Concierto...'
-                      : ''
-                  }
                   value={formManual.titulo}
                   onChange={(e) => setFormManual({ ...formManual, titulo: e.target.value })}
                   className="w-full bg-slate-800 border border-slate-700 text-white rounded-xl px-3 py-2 text-sm focus:outline-none focus:border-rose-500"
                 />
               </div>
-
-              {formManual.tipo === 'libro' && (
-                <div>
-                  <label className="text-xs text-slate-400 block mb-1">Autor / Autora</label>
-                  <input
-                    type="text"
-                    placeholder="Ej. Isabel Allende"
-                    value={formManual.director}
-                    onChange={(e) => setFormManual({ ...formManual, director: e.target.value })}
-                    className="w-full bg-slate-800 border border-slate-700 text-white rounded-xl px-3 py-2 text-xs focus:outline-none focus:border-emerald-500"
-                  />
-                </div>
-              )}
 
               {formManual.tipo !== 'otro' && (
                 <div>
@@ -2285,41 +2527,14 @@ export default function App() {
                 </div>
               )}
 
-              {formManual.tipo === 'serie' && (
-                <div className="p-3 bg-purple-950/40 border border-purple-800/40 rounded-2xl space-y-3">
-                  <div className="grid grid-cols-2 gap-3">
-                    <div>
-                      <label className="text-[11px] text-slate-300 block mb-1">Nº Temporadas</label>
-                      <input
-                        type="number"
-                        min="1"
-                        value={formManual.temporadas}
-                        onChange={(e) => setFormManual({ ...formManual, temporadas: e.target.value })}
-                        className="w-full bg-slate-800 border border-slate-700 text-white rounded-xl px-3 py-2 text-xs"
-                      />
-                    </div>
-                    <div>
-                      <label className="text-[11px] text-slate-300 block mb-1">Total Capítulos</label>
-                      <input
-                        type="number"
-                        min="1"
-                        value={formManual.capitulosTotales}
-                        onChange={(e) => setFormManual({ ...formManual, capitulosTotales: e.target.value })}
-                        className="w-full bg-slate-800 border border-slate-700 text-white rounded-xl px-3 py-2 text-xs"
-                      />
-                    </div>
-                  </div>
-                </div>
-              )}
-
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className="text-xs text-slate-400 block mb-1">
-                    {formManual.tipo === 'otro' ? 'Fecha / Fechas' : 'Año'}
+                    {formManual.tipo === 'otro' ? 'Fecha / Cuándo' : 'Año'}
                   </label>
                   <input
                     type="text"
-                    placeholder={formManual.tipo === 'otro' ? 'Ej. Hasta marzo / Viernes 20h' : ''}
+                    placeholder={formManual.tipo === 'otro' ? 'Ej. Este viernes' : '2024'}
                     value={formManual.year}
                     onChange={(e) => setFormManual({ ...formManual, year: e.target.value })}
                     className="w-full bg-slate-800 border border-slate-700 text-white rounded-xl px-3 py-2 text-xs"
@@ -2327,40 +2542,35 @@ export default function App() {
                 </div>
                 <div>
                   <label className="text-xs text-slate-400 block mb-1">
-                    {formManual.tipo === 'otro' ? 'Lugar / Tipo' : 'Género'}
+                    {formManual.tipo === 'libro'
+                      ? 'Autor/a'
+                      : formManual.tipo === 'otro'
+                      ? 'Lugar / Tipo'
+                      : 'Género'}
                   </label>
                   <input
                     type="text"
-                    placeholder={formManual.tipo === 'otro' ? 'Ej. Museo / Teatro / Sala' : ''}
-                    value={formManual.genero}
-                    onChange={(e) => setFormManual({ ...formManual, genero: e.target.value })}
+                    value={formManual.tipo === 'libro' ? formManual.director : formManual.genero}
+                    onChange={(e) =>
+                      formManual.tipo === 'libro'
+                        ? setFormManual({ ...formManual, director: e.target.value })
+                        : setFormManual({ ...formManual, genero: e.target.value })
+                    }
                     className="w-full bg-slate-800 border border-slate-700 text-white rounded-xl px-3 py-2 text-xs"
                   />
                 </div>
               </div>
 
               <div>
-                <label className="text-xs text-slate-400 block mb-1">URL Imagen / Cartel (opcional)</label>
-                <input
-                  type="url"
-                  placeholder="https://..."
-                  value={formManual.poster}
-                  onChange={(e) => setFormManual({ ...formManual, poster: e.target.value })}
-                  className="w-full bg-slate-800 border border-slate-700 text-white rounded-xl px-3 py-2 text-xs"
-                />
-              </div>
-
-              <div>
                 <label className="text-xs text-slate-400 block mb-1">
-                  {formManual.tipo === 'otro' ? 'Detalles de la propuesta' : 'Sinopsis'}
+                  {formManual.tipo === 'libro'
+                    ? 'Argumento / Sinopsis'
+                    : formManual.tipo === 'otro'
+                    ? 'Detalles del plan'
+                    : 'Sinopsis'}
                 </label>
                 <textarea
                   rows="3"
-                  placeholder={
-                    formManual.tipo === 'otro'
-                      ? 'Cuéntales al grupo de qué va, dónde es o enlace...'
-                      : ''
-                  }
                   value={formManual.sinopsis}
                   onChange={(e) => setFormManual({ ...formManual, sinopsis: e.target.value })}
                   className="w-full bg-slate-800 border border-slate-700 text-white rounded-xl p-2.5 text-xs"
@@ -2387,22 +2597,16 @@ export default function App() {
         </div>
       )}
 
-      {/* MODAL FICHA COMPLETA CON BOTONES DE REGRESO Y CAJA DE COMENTARIOS AMPLIA */}
+      {/* MODAL FICHA COMPLETA Y CHAT */}
       {modalDetalle && (
-        <div
-          onClick={() => setModalDetalle(null)}
-          className="fixed inset-0 z-50 bg-slate-950/90 backdrop-blur-sm flex items-start sm:items-center justify-center p-0 sm:p-4 overflow-y-auto"
-        >
-          <div
-            onClick={(e) => e.stopPropagation()}
-            className="bg-slate-900 border-0 sm:border border-slate-800 rounded-none sm:rounded-3xl w-full max-w-2xl min-h-screen sm:min-h-0 overflow-hidden shadow-2xl relative sm:my-6 flex flex-col"
-          >
-            {/* BARRA SUPERIOR FIJA PARA VOLVER AL CATÁLOGO */}
-            <div className="sticky top-0 z-30 bg-slate-950/95 backdrop-blur-md border-b border-rose-500/30 px-4 py-3 flex items-center justify-between shadow-lg">
+        <div className="fixed inset-0 z-50 bg-slate-950/90 backdrop-blur-sm flex items-center justify-center p-2 sm:p-4 overflow-y-auto">
+          <div className="bg-slate-900 border border-slate-800 rounded-3xl w-full max-w-2xl overflow-hidden shadow-2xl relative my-4">
+            {/* Barra superior fija con botón Volver */}
+            <div className="sticky top-0 z-20 bg-slate-900/95 backdrop-blur-md border-b border-slate-800 px-4 py-3 flex items-center justify-between">
               <button
                 type="button"
                 onClick={() => setModalDetalle(null)}
-                className="flex items-center space-x-2 text-xs sm:text-sm font-bold text-white bg-gradient-to-r from-rose-600 to-purple-600 hover:from-rose-500 hover:to-purple-500 px-4 py-2 rounded-xl shadow-md transition"
+                className="inline-flex items-center space-x-1.5 px-3.5 py-1.5 bg-gradient-to-r from-rose-600 to-purple-600 hover:from-rose-500 hover:to-purple-500 text-white text-xs font-bold rounded-xl shadow transition"
               >
                 <ArrowLeft className="w-4 h-4" />
                 <span>Volver al menú principal</span>
@@ -2411,19 +2615,19 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => setModalDetalle(null)}
-                className="text-slate-300 hover:text-white p-2 rounded-full bg-slate-800 border border-slate-700"
-                title="Cerrar ficha"
+                className="text-slate-400 hover:text-white p-1.5 rounded-full bg-slate-800/80"
               >
-                <X className="w-4 h-4" />
+                <X className="w-5 h-5" />
               </button>
             </div>
 
             <div className="flex flex-col sm:flex-row">
+              {/* Portada */}
               <div className="sm:w-2/5 relative bg-slate-800 shrink-0">
                 <img
                   src={modalDetalle.poster}
                   alt={modalDetalle.titulo}
-                  className="w-full h-64 sm:h-full object-cover sm:min-h-[260px]"
+                  className="w-full h-56 sm:h-full object-cover"
                   onError={(e) => {
                     e.target.src =
                       modalDetalle.tipo === 'otro'
@@ -2433,41 +2637,42 @@ export default function App() {
                 />
               </div>
 
+              {/* Contenido, Argumento y Chat */}
               <div className="sm:w-3/5 p-5 space-y-4 flex flex-col justify-between">
                 <div className="space-y-3">
                   <div className="flex flex-wrap items-center gap-2">
                     <span
                       className={`text-xs px-2.5 py-0.5 rounded-full font-bold border ${
-                        modalDetalle.tipo === 'otro'
-                          ? 'bg-fuchsia-900/60 text-fuchsia-300 border-fuchsia-700'
-                          : modalDetalle.tipo === 'libro'
+                        modalDetalle.tipo === 'libro'
                           ? 'bg-emerald-900/60 text-emerald-300 border-emerald-700'
                           : modalDetalle.tipo === 'serie'
                           ? 'bg-purple-900/60 text-purple-300 border-purple-700'
+                          : modalDetalle.tipo === 'otro'
+                          ? 'bg-fuchsia-900/60 text-fuchsia-300 border-fuchsia-700'
                           : 'bg-rose-900/60 text-rose-300 border-rose-700'
                       }`}
                     >
-                      {modalDetalle.tipo === 'otro'
-                        ? '✨ Otros / Plan Cultural'
-                        : modalDetalle.tipo === 'libro'
+                      {modalDetalle.tipo === 'libro'
                         ? '📚 Libro'
                         : modalDetalle.tipo === 'serie'
                         ? '📺 Serie'
+                        : modalDetalle.tipo === 'otro'
+                        ? '✨ Otros / Plan'
                         : '🎬 Película'}
                     </span>
 
                     {modalDetalle.tipo !== 'otro' && (
-                      <div className="flex items-center space-x-1">
-                        <span className="text-[11px] text-slate-400">
-                          {modalDetalle.tipo === 'libro' ? 'Estado:' : 'Plataforma:'}
+                      <div className="flex items-center space-x-1.5">
+                        <span className="text-[11px] font-semibold text-purple-300">
+                          {modalDetalle.tipo === 'libro' ? 'Estado:' : '¿Dónde ver?'}
                         </span>
                         <select
                           value={
                             modalDetalle.plataforma ||
-                            (modalDetalle.tipo === 'libro' ? 'lo_tengo' : 'netflix')
+                            (modalDetalle.tipo === 'libro' ? 'lo_tengo' : 'sin_especificar')
                           }
                           onChange={(e) => cambiarPlataformaDB(modalDetalle.id, e.target.value)}
-                          className="bg-slate-800 text-white text-xs font-bold rounded-lg px-2 py-0.5 border border-slate-700 focus:outline-none"
+                          className="bg-slate-800 text-white text-xs font-bold rounded-lg px-2.5 py-1 border border-purple-500/40 focus:outline-none"
                         >
                           {(modalDetalle.tipo === 'libro' ? PLATAFORMAS_LIBROS : PLATAFORMAS).map((p) => (
                             <option key={p.id} value={p.id}>
@@ -2479,59 +2684,102 @@ export default function App() {
                     )}
                   </div>
 
-                  <h2 className="text-2xl font-bold text-white">{modalDetalle.titulo}</h2>
+                  <h2 className="text-xl sm:text-2xl font-bold text-white leading-snug">
+                    {modalDetalle.titulo}
+                  </h2>
+
                   <p className="text-xs text-slate-400">
-                    {modalDetalle.year ? `${modalDetalle.year} • ` : ''}
-                    {modalDetalle.genero}
-                    {modalDetalle.tipo !== 'otro' && (
-                      <>
-                        {' • '}
-                        {modalDetalle.tipo === 'libro' ? 'Autor/a:' : 'Dir:'}{' '}
-                        {modalDetalle.director || 'Desconocido'}
-                      </>
-                    )}
-                    {' • Propuesto por '}
-                    <strong className="text-rose-300">{modalDetalle.recomendadoPor}</strong>
+                    {modalDetalle.tipo === 'libro'
+                      ? `✍️ ${modalDetalle.director || 'Autor/a'} ${
+                          modalDetalle.year ? `• ${modalDetalle.year}` : ''
+                        }`
+                      : `${modalDetalle.year || ''} ${
+                          modalDetalle.genero ? `• ${modalDetalle.genero}` : ''
+                        }`}
                   </p>
 
-                  {/* ARGUMENTO / SINOPSIS / DETALLES DEL PLAN */}
-                  <div className="bg-slate-800/70 border border-slate-700/70 rounded-2xl p-3 space-y-1">
-                    <span className="text-[11px] font-bold uppercase tracking-wider text-rose-300 block">
-                      {modalDetalle.tipo === 'otro'
-                        ? '✨ Sobre esta propuesta'
-                        : modalDetalle.tipo === 'libro'
-                        ? '📖 Argumento del libro'
-                        : '🎬 Sinopsis'}
-                    </span>
-                    <p className="text-xs text-slate-200 leading-relaxed whitespace-pre-line">
-                      {modalDetalle.sinopsis || 'Sin descripción adicional.'}
-                    </p>
-                  </div>
-
-                  {/* CHAT DE OPINIONES DEL GRUPO CON CAJA DE ESCRITURA AMPLIA */}
-                  <div className="bg-slate-950/80 border border-slate-800 rounded-2xl p-3.5 space-y-3">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-xs font-bold text-rose-300 flex items-center gap-1.5">
-                        💬 Chat de Opiniones (
-                        {(modalDetalle.chat?.length || 0) + (modalDetalle.reviews?.length || 0)})
+                  {/* BLOQUE DESTACADO DE ARGUMENTO / SINOPSIS */}
+                  <div className="bg-slate-800/70 border border-slate-700/80 rounded-2xl p-3 space-y-1.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-[11px] font-bold uppercase tracking-wider text-rose-300 block">
+                        {modalDetalle.tipo === 'libro'
+                          ? '📖 Argumento del libro'
+                          : modalDetalle.tipo === 'otro'
+                          ? '✨ Detalles del plan'
+                          : '🎬 Sinopsis'}
                       </span>
+
                       <div className="flex items-center gap-1.5">
+                        {modalDetalle.tipo === 'libro' && (
+                          <button
+                            type="button"
+                            disabled={buscandoArgumentoDetalle}
+                            onClick={() => completarArgumentoEnFicha(modalDetalle)}
+                            className="text-[10px] font-bold bg-purple-700 hover:bg-purple-600 text-white px-2.5 py-1 rounded-lg transition disabled:opacity-50"
+                          >
+                            {buscandoArgumentoDetalle ? 'Buscando...' : '🔄 Reintentar búsqueda'}
+                          </button>
+                        )}
                         <button
                           type="button"
-                          onClick={() => setChatExpandido(!chatExpandido)}
-                          className="text-[10px] bg-slate-800 hover:bg-slate-700 text-rose-300 border border-slate-700 px-2.5 py-1 rounded-lg font-semibold transition"
+                          onClick={() => {
+                            setTextoSinopsisEditada(modalDetalle.sinopsis || '');
+                            setEditandoSinopsisDetalle((prev) => !prev);
+                          }}
+                          className="text-[10px] font-bold bg-slate-700 hover:bg-slate-600 text-slate-200 px-2.5 py-1 rounded-lg transition"
                         >
-                          {chatExpandido ? '⤡ Contraer historial' : '⤢ Ampliar historial'}
+                          {editandoSinopsisDetalle ? 'Cancelar' : '✏️ Editar'}
                         </button>
-                        {esRosa && modalDetalle.chat?.length > 0 && (
+                      </div>
+                    </div>
+
+                    {editandoSinopsisDetalle ? (
+                      <div className="space-y-2 pt-1">
+                        <textarea
+                          rows="4"
+                          value={textoSinopsisEditada}
+                          onChange={(e) => setTextoSinopsisEditada(e.target.value)}
+                          placeholder="Escribe o pega aquí el argumento..."
+                          className="w-full bg-slate-900 border border-rose-500/60 text-white text-xs rounded-xl p-2.5 focus:outline-none leading-relaxed"
+                        />
+                        <div className="flex justify-end">
+                          <button
+                            type="button"
+                            onClick={() => guardarSinopsisEditadaEnFicha(modalDetalle)}
+                            className="bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold px-3.5 py-1.5 rounded-xl"
+                          >
+                            Guardar argumento
+                          </button>
+                        </div>
+                      </div>
+                    ) : (
+                      <p className="text-xs text-slate-200 leading-relaxed whitespace-pre-line max-h-40 overflow-y-auto pr-1">
+                        {modalDetalle.sinopsis || 'Sin argumento disponible.'}
+                      </p>
+                    )}
+                  </div>
+
+                  {/* SECCIÓN CHAT EN GRUPO */}
+                  <div className="bg-slate-950/60 border border-slate-800 rounded-2xl p-3 space-y-2.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-bold text-purple-300">
+                        💬 Chat del grupo ({(modalDetalle.chat?.length || 0) + (modalDetalle.reviews?.length || 0)})
+                      </span>
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setChatExpandido((prev) => !prev)}
+                          className="text-[11px] font-bold text-rose-300 hover:text-rose-200 bg-slate-800 px-2.5 py-1 rounded-lg border border-slate-700"
+                        >
+                          {chatExpandido ? '⤡ Contraer chat' : '⤢ Ampliar chat'}
+                        </button>
+                        {esRosa && (modalDetalle.chat?.length || 0) > 0 && (
                           <button
                             type="button"
                             onClick={vaciarTodoElChat}
-                            title="Vaciar todos los mensajes del chat (Solo Rosa)"
-                            className="text-[10px] bg-red-950/70 hover:bg-red-900 text-red-300 border border-red-700/50 px-2 py-1 rounded-lg flex items-center gap-1 transition"
+                            className="text-[10px] text-red-400 hover:text-red-300"
                           >
-                            <Trash2 className="w-3 h-3" />
-                            <span className="hidden sm:inline">Vaciar</span>
+                            Vaciar
                           </button>
                         )}
                       </div>
